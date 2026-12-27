@@ -1,0 +1,393 @@
+/**
+ * [INPUT]: Bottega sanitized card snapshots (`AppBrowserObserveEvent`) for X `/home` cards.
+ * [OUTPUT]: Pure JS parser supporting both `article[data-testid="tweet"]` and `div[role="article"][data-href]` layouts, nested quote extraction, ad exclusion, fail-closed truncation, visibility threshold, and 30s/midnight view deduplication.
+ * [POS]: Sandbox-safe parser module bundled directly into the X App release archive (zero external dependencies).
+ * [PROTOCOL]: Update this header when making changes.
+ */
+
+const STATUS_PATH_RE = /^\/([A-Za-z0-9_.-]{1,64})\/status\/(\d{1,32})$/;
+const MAX_BODY_CODE_POINTS = 4000;
+const MAX_QUOTE_CODE_POINTS = 1000;
+const AD_LABEL_RE = /^(?:ad|promoted|promoted by .+|广告|推广|プロモーション)$/i;
+
+/** Truncate a string to a maximum number of Unicode code points without splitting surrogate pairs. */
+export function truncateCodePoints(text, limit) {
+  if (!text) return "";
+  const trimmed = text.trim();
+  if (trimmed.length <= limit) return trimmed;
+  let count = 0;
+  let result = "";
+  for (const ch of trimmed) {
+    if (count >= limit) break;
+    result += ch;
+    count += 1;
+  }
+  return result.trim();
+}
+
+/** Parse a canonical `/{handle}/status/{digits}` path into `{ handle, postId, path, url }`. */
+export function parseStatusPath(rawPath) {
+  if (typeof rawPath !== "string") return null;
+  const match = STATUS_PATH_RE.exec(rawPath.trim());
+  if (!match) return null;
+  const handle = match[1];
+  const postId = match[2];
+  const path = `/${handle}/status/${postId}`;
+  return {
+    handle,
+    postId,
+    path,
+    url: `https://x.com${path}`,
+  };
+}
+
+/** Visibility threshold: min(50% of card height, 40% of viewport height), all dimensions > 0. */
+export function meetsVisibilityThreshold(visibleHeight, itemHeight, viewportHeight) {
+  if (
+    typeof visibleHeight !== "number" ||
+    typeof itemHeight !== "number" ||
+    typeof viewportHeight !== "number"
+  ) {
+    return false;
+  }
+  if (visibleHeight <= 0 || itemHeight <= 0 || viewportHeight <= 0) return false;
+  const threshold = Math.min(itemHeight * 0.5, viewportHeight * 0.4);
+  return visibleHeight >= threshold;
+}
+
+function hasTag(node, tag) {
+  return Array.isArray(node?.tags) && node.tags.includes(tag);
+}
+
+function collectText(node, skipPredicate) {
+  if (!node || (skipPredicate && skipPredicate(node))) return "";
+  if (typeof node.text === "string") return node.text;
+  if (node.tag === "br") return "\n";
+  if (node.tag === "img" && typeof node.alt === "string") return node.alt;
+  if (!Array.isArray(node.children)) return "";
+  let out = "";
+  for (const child of node.children) {
+    out += collectText(child, skipPredicate);
+  }
+  return out;
+}
+
+function walk(node, visitor, skipPredicate) {
+  if (!node || (skipPredicate && skipPredicate(node))) return;
+  visitor(node);
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      walk(child, visitor, skipPredicate);
+    }
+  }
+}
+
+function findFirst(node, predicate, skipPredicate) {
+  let found = null;
+  const visit = (current) => {
+    if (found || !current || (skipPredicate && skipPredicate(current))) return;
+    if (predicate(current)) {
+      found = current;
+      return;
+    }
+    if (Array.isArray(current.children)) {
+      for (const child of current.children) {
+        visit(child);
+        if (found) return;
+      }
+    }
+  };
+  visit(node);
+  return found;
+}
+
+function hasAdIndicator(root, quoteNode) {
+  let detected = false;
+  walk(
+    root,
+    (node) => {
+      if (detected) return;
+      if (hasTag(node, "promoted") || hasTag(node, "ad")) {
+        detected = true;
+        return;
+      }
+      if (node.testId === "placementTracking" || node.testId === "promotedIndicator") {
+        detected = true;
+        return;
+      }
+      if (node.tag === "span" && typeof node.text !== "string") {
+        const directText = collectText(node).trim();
+        if (directText.length > 0 && directText.length <= 24 && AD_LABEL_RE.test(directText)) {
+          // Ensure this is not inside the main post text body.
+          detected = true;
+        }
+      }
+    },
+    (node) => node === quoteNode || node.testId === "tweetText" || hasTag(node, "text"),
+  );
+  return detected;
+}
+
+function extractAuthorName(authorNode, fallbackHandle) {
+  if (!authorNode) return "";
+  const raw = collectText(authorNode).replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  const handleIdx = raw.indexOf("@");
+  if (handleIdx > 0) {
+    return raw.slice(0, handleIdx).trim();
+  }
+  if (fallbackHandle && raw.toLowerCase() === `@${fallbackHandle.toLowerCase()}`) {
+    return "";
+  }
+  return raw;
+}
+
+function extractHandleFromNode(node) {
+  if (!node) return null;
+  const raw = collectText(node);
+  const match = /@([A-Za-z0-9_]{1,64})/.exec(raw);
+  return match?.[1] ?? null;
+}
+
+function findNestedQuoteContainer(root) {
+  let quote = null;
+  const visit = (node, depth) => {
+    if (quote || !node) return;
+    if (depth > 0 && (node.role === "link" || node.testId === "quoteTweet")) {
+      const hasNestedText = Boolean(findFirst(node, (n) => n.testId === "tweetText" || hasTag(n, "text")));
+      const hasNestedAuthor = Boolean(
+        findFirst(node, (n) => n.testId === "User-Name" || hasTag(n, "author")),
+      );
+      if (hasNestedText || hasNestedAuthor) {
+        quote = node;
+        return;
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        visit(child, depth + 1);
+        if (quote) return;
+      }
+    }
+  };
+  visit(root, 0);
+  return quote;
+}
+
+function findPrimaryStatusAndTime(root, quoteNode) {
+  let primaryStatus = null;
+  let postedAt = null;
+  const skip = (n) => n === quoteNode;
+
+  // Prefer <a path="/handle/status/id"> containing a <time> element.
+  walk(
+    root,
+    (node) => {
+      if (primaryStatus) return;
+      if (node.tag === "a" && typeof node.path === "string") {
+        const parsed = parseStatusPath(node.path);
+        if (!parsed) return;
+        const timeNode = findFirst(node, (n) => n.tag === "time" && typeof n.dateTime === "string");
+        if (timeNode) {
+          primaryStatus = parsed;
+          postedAt = normalizeIsoDateTime(timeNode.dateTime);
+        }
+      }
+    },
+    skip,
+  );
+
+  // Fallback: root projected data-href / path or any outer status link.
+  if (!primaryStatus && typeof root.path === "string") {
+    primaryStatus = parseStatusPath(root.path);
+  }
+  if (!primaryStatus) {
+    walk(
+      root,
+      (node) => {
+        if (primaryStatus) return;
+        if (typeof node.path === "string") {
+          const parsed = parseStatusPath(node.path);
+          if (parsed) primaryStatus = parsed;
+        }
+      },
+      skip,
+    );
+  }
+
+  if (!postedAt) {
+    const timeNode = findFirst(
+      root,
+      (n) => (n.tag === "time" || hasTag(n, "time")) && typeof n.dateTime === "string",
+      skip,
+    );
+    if (timeNode?.dateTime) {
+      postedAt = normalizeIsoDateTime(timeNode.dateTime);
+    }
+  }
+
+  return { primaryStatus, postedAt };
+}
+
+function normalizeIsoDateTime(raw) {
+  if (typeof raw !== "string" || raw.trim().length === 0) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function extractQuoteFields(quoteNode) {
+  if (!quoteNode) {
+    return { quoteHandle: null, quoteBody: null, quoteUrl: null };
+  }
+  let quoteStatus = null;
+  walk(quoteNode, (node) => {
+    if (!quoteStatus && typeof node.path === "string") {
+      quoteStatus = parseStatusPath(node.path);
+    }
+  });
+  const quoteAuthorNode = findFirst(
+    quoteNode,
+    (n) => n.testId === "User-Name" || hasTag(n, "author"),
+  );
+  const quoteTextNode = findFirst(
+    quoteNode,
+    (n) => n.testId === "tweetText" || hasTag(n, "text"),
+  );
+  const quoteHandle = quoteStatus?.handle ?? extractHandleFromNode(quoteAuthorNode);
+  const quoteBodyRaw = quoteTextNode ? collectText(quoteTextNode) : "";
+  const quoteBody = quoteBodyRaw.trim()
+    ? truncateCodePoints(quoteBodyRaw, MAX_QUOTE_CODE_POINTS)
+    : null;
+  const quoteUrl = quoteStatus?.url ?? null;
+  return { quoteHandle, quoteBody, quoteUrl };
+}
+
+/**
+ * Parse a Bottega observe event into a structured X post record, or null if skipped/invalid.
+ * Fail-closed: if `structuralTruncated` is true, always drops the event to avoid misclassifying ads or quotes.
+ */
+export function parseXCardEvent(event) {
+  if (!event || (event.kind !== "enter" && event.kind !== "update")) return null;
+  if (event.structuralTruncated === true) return null;
+  const root = event.snapshot;
+  if (!root || typeof root !== "object") return null;
+
+  const isClassic = root.testId === "tweet";
+  const isModern = root.role === "article" && typeof root.path === "string";
+  if (!isClassic && !isModern) return null;
+
+  const quoteNode = findNestedQuoteContainer(root);
+  if (hasAdIndicator(root, quoteNode)) return null;
+
+  const { primaryStatus, postedAt } = findPrimaryStatusAndTime(root, quoteNode);
+  if (!primaryStatus) return null;
+
+  const skipQuote = (n) => n === quoteNode;
+  const authorNode = findFirst(
+    root,
+    (n) => n.testId === "User-Name" || hasTag(n, "author"),
+    skipQuote,
+  );
+  const textNode = findFirst(
+    root,
+    (n) => n.testId === "tweetText" || hasTag(n, "text"),
+    skipQuote,
+  );
+
+  const authorName = extractAuthorName(authorNode, primaryStatus.handle);
+  const rawBody = textNode ? collectText(textNode) : "";
+  const body = truncateCodePoints(rawBody, MAX_BODY_CODE_POINTS);
+  const showMoreDetected = Boolean(
+    findFirst(
+      root,
+      (n) =>
+        n.testId === "tweet-text-show-more-link" ||
+        (n.tag === "span" && /^show more|显示更多$/i.test(collectText(n).trim())),
+      skipQuote,
+    ),
+  );
+  const isPartial = event.bodyTruncated === true || showMoreDetected ? 1 : 0;
+  const { quoteHandle, quoteBody, quoteUrl } = extractQuoteFields(quoteNode);
+
+  return {
+    postId: primaryStatus.postId,
+    path: primaryStatus.path,
+    url: primaryStatus.url,
+    handle: primaryStatus.handle,
+    authorName: authorName || null,
+    body: body || null,
+    quoteHandle,
+    quoteBody,
+    quoteUrl,
+    isPartial,
+    postedAt,
+  };
+}
+
+/** Calendar day key (`YYYY-MM-DD`) in a given IANA time zone for an epoch-ms timestamp. */
+export function calendarDayKey(nowMs, timeZone) {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return formatter.format(new Date(nowMs));
+}
+
+/**
+ * Tracks active viewport items and 30-second re-view merge per `x-history.md` §2.2:
+ * - Staying in viewport + expanding text emits `expand` (no new view count)
+ * - Leaving and re-entering within 30s on the same timeZone calendar day is merged
+ * - Crossing midnight in dataset `timeZone` records a new view even within 30s
+ */
+export function createSessionViewTracker(options = {}) {
+  const timeZone = options.timeZone ?? "UTC";
+  const mergeWindowMs = options.mergeWindowMs ?? 30_000;
+  const activeByItemKey = new Map();
+  const lastViewByPostId = new Map();
+
+  return {
+    reset() {
+      activeByItemKey.clear();
+    },
+    handleLeave(itemKey) {
+      activeByItemKey.delete(itemKey);
+    },
+    handleCard(itemKey, post, nowMs) {
+      const existingActive = activeByItemKey.get(itemKey);
+      if (existingActive && existingActive.postId === post.postId) {
+        const bodyGrew =
+          (post.body?.length ?? 0) > (existingActive.bodyLength ?? 0) ||
+          (existingActive.isPartial === 1 && post.isPartial === 0);
+        if (bodyGrew) {
+          existingActive.bodyLength = post.body?.length ?? 0;
+          existingActive.isPartial = post.isPartial;
+          return { action: "expand", post };
+        }
+        return { action: "ignore" };
+      }
+
+      // DOM node recycled for a different post or newly visible card
+      activeByItemKey.set(itemKey, {
+        postId: post.postId,
+        bodyLength: post.body?.length ?? 0,
+        isPartial: post.isPartial,
+      });
+
+      const dayKey = calendarDayKey(nowMs, timeZone);
+      const previous = lastViewByPostId.get(post.postId);
+      if (
+        previous &&
+        previous.dayKey === dayKey &&
+        nowMs - previous.atMs < mergeWindowMs
+      ) {
+        return { action: "ignore" };
+      }
+
+      lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });
+      return { action: "record", post, seenAt: new Date(nowMs).toISOString() };
+    },
+  };
+}

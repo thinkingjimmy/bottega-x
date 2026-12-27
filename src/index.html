@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X Reading History</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="root" class="app-shell">
+      <header class="topbar">
+        <div class="search-row">
+          <input
+            id="search-input"
+            type="search"
+            class="search-input"
+            placeholder="Search posts, quotes, or @handles…"
+            autocomplete="off"
+          />
+          <button id="settings-toggle" type="button" class="btn btn-ghost">Settings</button>
+        </div>
+        <nav class="filter-bar" aria-label="Filter reading history">
+          <button type="button" class="chip active" data-filter="all">All</button>
+          <button type="button" class="chip" data-filter="today">Today</button>
+          <button type="button" class="chip" data-filter="yesterday">Yesterday</button>
+          <button type="button" class="chip" data-filter="last2h">Posted &lt; 2h</button>
+        </nav>
+      </header>
+
+      <section id="settings-panel" class="settings-panel" hidden>
+        <div class="settings-header">
+          <h2>Retention &amp; Cleanup</h2>
+          <span id="meta-summary" class="muted"></span>
+        </div>
+        <div class="settings-grid">
+          <label class="field">
+            <span>Keep last N days (blank = forever)</span>
+            <input id="keep-days-input" type="number" min="1" max="3650" placeholder="Forever" />
+          </label>
+          <label class="field">
+            <span>Max posts (blank = unlimited)</span>
+            <input id="max-posts-input" type="number" min="1" max="1000000" placeholder="Unlimited" />
+          </label>
+        </div>
+        <div id="retention-preview" class="preview-box" hidden></div>
+        <div class="settings-actions">
+          <button id="preview-retention-btn" type="button" class="btn">Preview rule</button>
+          <button id="apply-retention-btn" type="button" class="btn btn-primary" hidden>
+            Confirm &amp; apply
+          </button>
+          <button id="clear-history-btn" type="button" class="btn btn-danger">
+            Clear all history
+          </button>
+        </div>
+      </section>
+
+      <div id="status-banner" class="status-banner" hidden></div>
+
+      <main id="list-container" class="list-container" aria-live="polite">
+        <div class="empty-state">Loading reading history…</div>
+      </main>
+    </div>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+dist/
+node_modules/
+.bottega/
+.DS_Store
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

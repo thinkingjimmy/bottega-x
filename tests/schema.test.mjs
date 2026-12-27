@@ -1,0 +1,164 @@
+/**
+ * [INPUT]: Real node:sqlite database executing src/schema.mjs migration, 4-step transaction, tombstone anti-resurrection, max_posts write-time trim, and recall queries.
+ * [OUTPUT]: Automated schema and concurrency invariant tests matching x-history.md v5.
+ * [POS]: Database contract test suite for bottega-x.
+ * [PROTOCOL]: Update this header when making changes.
+ */
+
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import {
+  buildClearAllTransactionSteps,
+  buildInitMigrationSql,
+  buildRecallQuery,
+  buildWriteViewTransactionSteps,
+  calendarDayUtcRange,
+  classifyWriteStopReason,
+} from "../src/schema.mjs";
+
+function runSteps(db, steps) {
+  db.exec("BEGIN IMMEDIATE");
+  const results = [];
+  let stoppedAt = null;
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      const stmt = db.prepare(step.sql);
+      if (step.readOnly) {
+        const rows = stmt.all(...(step.params ?? []));
+        results.push({ rows, changes: 0 });
+      } else {
+        const info = stmt.run(...(step.params ?? []));
+        const changes = Number(info.changes ?? 0);
+        results.push({ rows: [], changes });
+        if (step.onZeroChanges === "stop" && changes === 0) {
+          stoppedAt = i;
+          break;
+        }
+      }
+    }
+    db.exec("COMMIT");
+    return { results, stoppedAt };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+test("executes deferred-FK 4-step write, blocks stale post resurrection after re-view, and enforces max_posts on write", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec(buildInitMigrationSql("America/New_York"));
+
+  const post = {
+    postId: "1900000000000000001",
+    url: "https://x.com/alice/status/1900000000000000001",
+    handle: "alice",
+    authorName: "Alice",
+    body: "Hello X world",
+    quoteHandle: null,
+    quoteBody: null,
+    quoteUrl: null,
+    isPartial: 0,
+    postedAt: "2026-12-26T23:00:00.000Z",
+  };
+
+  // Device B deletes post -> tombstone recorded at delete_epoch = 1, delete_epoch becomes 2
+  runSteps(
+    db,
+    buildWriteViewTransactionSteps({
+      eventId: "ev-initial",
+      post,
+      seenAt: "2026-12-26T23:59:58.000Z",
+      clearEpoch: 1,
+      deleteEpoch: 1,
+    }),
+  );
+  db.prepare("DELETE FROM x_history WHERE post_id = ?").run(post.postId);
+
+  // Device B refreshes delete_epoch=2 and views the post again at 00:00:01
+  const reView = runSteps(
+    db,
+    buildWriteViewTransactionSteps({
+      eventId: "ev-review",
+      post,
+      seenAt: "2026-12-27T00:00:01.000Z",
+      clearEpoch: 1,
+      deleteEpoch: 2,
+    }),
+  );
+  assert.equal(reView.stoppedAt, null);
+
+  // Device A's delayed pre-delete write (deleteEpoch=1, seenAt yesterday) MUST be blocked!
+  const stale = runSteps(
+    db,
+    buildWriteViewTransactionSteps({
+      eventId: "ev-stale-a",
+      post,
+      seenAt: "2026-12-26T23:59:59.000Z",
+      clearEpoch: 1,
+      deleteEpoch: 1,
+    }),
+  );
+  assert.equal(stale.stoppedAt, 1);
+  assert.equal(
+    classifyWriteStopReason(stale.results[0].rows[0], 1, 1, "2026-12-26T23:59:59.000Z"),
+    "deleted_post",
+  );
+  const row = db.prepare("SELECT view_count, first_seen_at FROM x_history WHERE post_id = ?").get(post.postId);
+  assert.equal(row.view_count, 1);
+  assert.equal(row.first_seen_at, "2026-12-27T00:00:01.000Z");
+
+  // Enforce max_posts = 2 strictly at write commit time
+  db.prepare("UPDATE x_history_state SET max_posts = 2 WHERE id = 1").run();
+  for (const idx of [2, 3]) {
+    runSteps(
+      db,
+      buildWriteViewTransactionSteps({
+        eventId: `ev-${idx}`,
+        post: {
+          ...post,
+          postId: `190000000000000000${idx}`,
+          url: `https://x.com/alice/status/190000000000000000${idx}`,
+        },
+        seenAt: `2026-12-27T00:01:0${idx}.000Z`,
+        clearEpoch: 1,
+        deleteEpoch: 2,
+      }),
+    );
+  }
+  const remaining = db.prepare("SELECT post_id FROM x_history ORDER BY post_id").all();
+  assert.deepEqual(
+    remaining.map((r) => r.post_id),
+    ["1900000000000000002", "1900000000000000003"],
+  );
+
+  // Recall query finds matching keyword & escapes %
+  const recall = buildRecallQuery({
+    search: "Hello",
+    filter: "all",
+    timeZone: "America/New_York",
+    nowMs: Date.parse("2026-12-27T01:00:00.000Z"),
+  });
+  const matched = db.prepare(recall.sql).all(...recall.params);
+  assert.equal(matched.length, 2);
+
+  // Clear all history bumps clear_epoch & pauses recording
+  runSteps(db, buildClearAllTransactionSteps());
+  const stateAfterClear = db.prepare("SELECT clear_epoch, paused FROM x_history_state WHERE id = 1").get();
+  assert.equal(stateAfterClear.clear_epoch, 2);
+  assert.equal(stateAfterClear.paused, 1);
+
+  db.close();
+});
+
+test("computes 23-hour spring-forward and 25-hour fall-back DST day bounds accurately", () => {
+  // Spring forward in America/New_York: 2026-03-08 (23h)
+  const spring = calendarDayUtcRange(Date.parse("2026-03-08T15:00:00.000Z"), "America/New_York", 0);
+  assert.equal(Date.parse(spring.endUtc) - Date.parse(spring.startUtc), 23 * 3600 * 1000);
+
+  // Fall back in America/New_York: 2026-11-01 (25h)
+  const fall = calendarDayUtcRange(Date.parse("2026-11-01T15:00:00.000Z"), "America/New_York", 0);
+  assert.equal(Date.parse(fall.endUtc) - Date.parse(fall.startUtc), 25 * 3600 * 1000);
+});

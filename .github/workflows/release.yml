@@ -1,0 +1,39 @@
+name: Release X App for Bottega
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run synthetic parser and schema tests
+        run: npm test
+
+      - name: Build whitelist static release bundle
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: npm run pack:release
+
+      - name: Publish immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/x-reader-*.zip \
+            dist/checksums.json \
+            --title "X for Bottega ${GITHUB_REF_NAME}" \
+            --generate-notes
