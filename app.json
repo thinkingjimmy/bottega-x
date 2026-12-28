@@ -13,7 +13,6 @@
     "origin": "https://x.com",
     "startPath": "/home",
     "detailPaths": ["/{handle}/status/{digits}"],
-    "panelTitle": "Recently viewed",
     "observe": {
       "paths": ["/home"],
       "scope": "main",
@@ -30,6 +29,7 @@
       "nodeMarkers": [
         { "tag": "author", "attr": "id", "suffix": "-author" },
         { "tag": "text", "attr": "id", "suffix": "-text" },
+        { "tag": "social", "attr": "id", "suffix": "-social" },
         { "tag": "time", "attr": "id", "suffix": "-time" },
         { "tag": "promoted", "attr": "id", "suffix": "-promoted" },
         { "tag": "ad", "attr": "data-testid", "prefix": "placementTracking" }

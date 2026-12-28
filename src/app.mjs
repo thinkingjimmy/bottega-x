@@ -1,17 +1,14 @@
 /**
  * [INPUT]: Bottega sandbox SDK (`window.bottega.db`, `window.bottega.browser`), local `./parser.mjs`, and `./schema.mjs`.
- * [OUTPUT]: Interactive Recently Viewed recall panel, live sanitized card ingestion, atomic retention settings, and cleanup controls.
+ * [OUTPUT]: Rewind reading history and App actions, live sanitized card ingestion, atomic retention settings, and cleanup controls.
  * [POS]: Entry script for the self-contained X App package running inside Bottega's strict-sandbox iframe.
  * [PROTOCOL]: Update this header when making changes.
  */
 
-import {
-  createSessionViewTracker,
-  meetsVisibilityThreshold,
-  parseXCardEvent,
-} from "./parser.mjs";
+import { createSessionViewTracker, meetsVisibilityThreshold, parseXCardEvent } from "./parser.mjs";
 import {
   HIDDEN_HELPER_TABLES,
+  REPOST_MIGRATION,
   X_MIGRATION_NAME,
   X_TABLE_METADATA,
   buildClearAllTransactionSteps,
@@ -23,237 +20,243 @@ import {
   classifyWriteStopReason,
 } from "./schema.mjs";
 
+import { timeline, timelineLabels, emptyState } from "./rewind.mjs";
+import { translator } from "./strings.mjs";
+
 const bottega = window.bottega;
-
-const searchInput = document.getElementById("search-input");
-const filterButtons = Array.from(document.querySelectorAll("[data-filter]"));
-const settingsToggle = document.getElementById("settings-toggle");
-const settingsPanel = document.getElementById("settings-panel");
-const metaSummary = document.getElementById("meta-summary");
-const keepDaysInput = document.getElementById("keep-days-input");
-const maxPostsInput = document.getElementById("max-posts-input");
-const previewRetentionBtn = document.getElementById("preview-retention-btn");
-const applyRetentionBtn = document.getElementById("apply-retention-btn");
-const clearHistoryBtn = document.getElementById("clear-history-btn");
-const retentionPreviewBox = document.getElementById("retention-preview");
-const statusBanner = document.getElementById("status-banner");
-const listContainer = document.getElementById("list-container");
-
+const byId = (id) => document.getElementById(id);
+const search = byId("search-input");
+const filters = document.querySelectorAll("[data-filter]");
+const list = byId("list-container");
+const settings = byId("settings-panel");
+const rules = byId("rules");
+const confirmation = byId("confirm");
+const previewBox = byId("retention-preview");
+const status = byId("status-banner");
+const PAGE = 80;
+let locale = "en";
+let t = translator(locale);
 let activeFilter = "all";
-let searchQuery = "";
-let searchTimer = null;
-let datasetTimeZone = "UTC";
-let stateCache = {
-  clearEpoch: 1,
-  deleteEpoch: 1,
-  minAcceptedDeleteEpoch: 1,
-  paused: 0,
-  keepDays: null,
-  maxPosts: null,
-};
+let searchTimer;
+let statusTimer;
+let revision = 0;
+let posts = [];
+let pageSize = PAGE;
+let savedScroll = 0;
+let hasMore = false;
 let pendingRetentionPreview = null;
+let browserState;
+let datasetTimeZone = "UTC";
+let stateCache;
 let tracker = createSessionViewTracker({ timeZone: datasetTimeZone });
 let writeQueue = Promise.resolve();
 
-function setBanner(text) {
-  if (!text) {
-    statusBanner.hidden = true;
-    statusBanner.textContent = "";
-    return;
+function localize(value) {
+  locale = value || "en";
+  document.documentElement.lang = locale;
+  t = translator(locale);
+  for (const element of document.querySelectorAll("[data-label]")) {
+    element.textContent = t(element.dataset.label);
   }
-  statusBanner.hidden = false;
-  statusBanner.textContent = text;
+  for (const element of document.querySelectorAll("[data-placeholder]")) {
+    element.placeholder = t(element.dataset.placeholder);
+    element.setAttribute("aria-label", element.placeholder);
+  }
+  for (const element of document.querySelectorAll("[data-hint]")) {
+    element.title = t(element.dataset.hint);
+    element.setAttribute("aria-label", element.title);
+  }
 }
 
-function formatTimestamp(iso) {
-  if (!iso) return "";
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      timeZone: datasetTimeZone,
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
+function notify(key) {
+  status.textContent = t(key);
+  status.hidden = false;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    status.hidden = true;
+  }, 3200);
 }
 
 async function refreshStateCache() {
   const result = await bottega.db.query(
-    "SELECT clear_epoch, delete_epoch, min_accepted_delete_epoch, paused, time_zone, keep_days, max_posts FROM x_history_state WHERE id = 1",
+    "SELECT clear_epoch, delete_epoch, paused, time_zone, keep_days, max_posts FROM x_history_state WHERE id = 1",
     [],
   );
-  const row = result.rows?.[0];
-  if (!row) return;
+  const [row] = result.rows;
   stateCache = {
-    clearEpoch: Number(row.clear_epoch ?? 1),
-    deleteEpoch: Number(row.delete_epoch ?? 1),
-    minAcceptedDeleteEpoch: Number(row.min_accepted_delete_epoch ?? 1),
-    paused: Number(row.paused ?? 0),
-    keepDays: row.keep_days === null || row.keep_days === undefined ? null : Number(row.keep_days),
-    maxPosts: row.max_posts === null || row.max_posts === undefined ? null : Number(row.max_posts),
+    clearEpoch: row.clear_epoch,
+    deleteEpoch: row.delete_epoch,
+    paused: Boolean(row.paused),
+    keepDays: row.keep_days,
+    maxPosts: row.max_posts,
   };
-  if (typeof row.time_zone === "string" && row.time_zone.trim()) {
-    datasetTimeZone = row.time_zone.trim();
+  if (row.time_zone && row.time_zone !== datasetTimeZone) {
+    datasetTimeZone = row.time_zone;
     tracker = createSessionViewTracker({ timeZone: datasetTimeZone });
   }
-  keepDaysInput.value = stateCache.keepDays === null ? "" : String(stateCache.keepDays);
-  maxPostsInput.value = stateCache.maxPosts === null ? "" : String(stateCache.maxPosts);
-  metaSummary.textContent = `Time zone: ${datasetTimeZone}`;
 }
 
-async function loadPosts() {
-  const { sql, params } = buildRecallQuery({
-    search: searchQuery,
-    filter: activeFilter,
-    timeZone: datasetTimeZone,
-    nowMs: Date.now(),
-    limit: 50,
-    offset: 0,
-  });
-  const result = await bottega.db.query(sql, params);
-  renderPosts(result.rows ?? []);
+async function copy(post) {
+  const snippet = [
+    `@${post.handle}`,
+    post.body,
+    [post.quote_handle && "@" + post.quote_handle, post.quote_body].filter(Boolean).join(" "),
+    post.url,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  try {
+    await navigator.clipboard.writeText(snippet);
+    notify("copied");
+  } catch {
+    // Sandboxed frames may only copy the current selection during a click.
+    const previous = document.activeElement;
+    const field = document.createElement("textarea");
+    field.readOnly = true;
+    field.value = snippet;
+    field.className = "copy-source";
+    document.body.append(field);
+    field.select();
+    try {
+      notify(document.execCommand("copy") ? "copied" : "copyFailed");
+    } catch {
+      notify("copyFailed");
+    } finally {
+      field.remove();
+      previous?.focus({ preventScroll: true });
+    }
+  }
 }
 
-function renderPosts(rows) {
-  const prevScrollTop = listContainer.scrollTop;
-  listContainer.textContent = "";
-  if (rows.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent =
-      searchQuery.trim().length > 0
-        ? "No matching posts found."
-        : "No posts recorded yet. Browse your X Home timeline with recording enabled.";
-    listContainer.appendChild(empty);
+const actions = {
+  copy,
+  remove: confirmRemoval,
+  open(post, button) {
+    button.focus({ preventScroll: true });
+    bottega.browser
+      .openDetail(`/${post.handle}/status/${post.post_id}`)
+      .catch(() => notify("openFailed"));
+  },
+};
+
+// Bottega keeps the App mounted at 1px wide while the panel is collapsed.
+list.addEventListener("scroll", () => {
+  if (list.clientWidth > 1) savedScroll = list.scrollTop;
+});
+
+function render() {
+  const top = list.scrollTop;
+  const focused = document.activeElement.closest(".post");
+  const visibleTop =
+    list.getBoundingClientRect().top + (list.querySelector(".sep")?.offsetHeight || 0);
+  const anchor =
+    top > 0
+      ? Array.from(list.querySelectorAll(".post")).find(
+          (row) => row.getBoundingClientRect().bottom > visibleTop,
+        )
+      : null;
+  const anchorY = anchor?.offsetTop;
+  byId("count").textContent = posts.length ? String(posts.length) + (hasMore ? "+" : "") : "";
+  if (!posts.length) {
+    list.replaceChildren(
+      emptyState({
+        filtered: activeFilter !== "all" || Boolean(search.value.trim()),
+        paused: stateCache.paused,
+        canRecord: browserState?.capabilities.observe === "granted",
+        t,
+        reset: () => {
+          search.value = "";
+          filterBy("all");
+          search.focus();
+        },
+        resume: async () => {
+          try {
+            await bottega.db.exec("UPDATE x_history_state SET paused = 0 WHERE id = 1", []);
+            await refresh();
+          } catch {
+            notify("saveFailed");
+          }
+        },
+      }),
+    );
     return;
   }
-
-  for (const row of rows) {
-    const card = document.createElement("article");
-    card.className = "post-card";
-
-    const meta = document.createElement("div");
-    meta.className = "post-meta";
-
-    const author = document.createElement("span");
-    author.className = "post-author";
-    author.textContent = row.author_name || `@${row.handle}`;
-    meta.appendChild(author);
-
-    const handle = document.createElement("span");
-    handle.className = "muted";
-    handle.textContent = `@${row.handle}`;
-    meta.appendChild(handle);
-
-    const seen = document.createElement("span");
-    seen.className = "muted";
-    seen.textContent = `· Seen ${formatTimestamp(row.matched_seen_at || row.last_seen_at)}`;
-    meta.appendChild(seen);
-
-    if (Number(row.view_count) > 1) {
-      const views = document.createElement("span");
-      views.className = "badge";
-      views.textContent = `${row.view_count} views`;
-      meta.appendChild(views);
-    }
-
-    if (Number(row.is_partial) === 1) {
-      const partial = document.createElement("span");
-      partial.className = "badge";
-      partial.textContent = "Partial";
-      meta.appendChild(partial);
-    }
-    card.appendChild(meta);
-
-    if (row.body) {
-      const body = document.createElement("p");
-      body.className = "post-body";
-      body.textContent = row.body;
-      card.appendChild(body);
-    }
-
-    if (row.quote_body || row.quote_handle) {
-      const quote = document.createElement("div");
-      quote.className = "quote-box";
-      quote.textContent = [row.quote_handle ? `@${row.quote_handle}` : "", row.quote_body || ""]
-        .filter(Boolean)
-        .join(": ");
-      card.appendChild(quote);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "post-actions";
-
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "btn";
-    openBtn.textContent = "Open post";
-    openBtn.addEventListener("click", async () => {
-      try {
-        const path = `/${row.handle}/status/${row.post_id}`;
-        await bottega.browser.openDetail(path);
-      } catch (err) {
-        setBanner(err?.message || "Could not open post detail.");
-      }
+  const labels = timelineLabels(locale, datasetTimeZone, t, Date.now());
+  const fragment = timeline(posts, labels, t, actions);
+  if (hasMore) {
+    const more = document.createElement("button");
+    more.className = "more";
+    more.textContent = t("more");
+    more.addEventListener("click", () => {
+      more.disabled = true;
+      pageSize = posts.length + PAGE;
+      void loadPosts(posts.length);
     });
-    actions.appendChild(openBtn);
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-ghost";
-    copyBtn.textContent = "Copy snippet";
-    copyBtn.addEventListener("click", async () => {
-      const snippet = [
-        `${row.author_name || row.handle} (@${row.handle})`,
-        row.body || "",
-        row.url,
-      ]
-        .filter(Boolean)
-        .join("\n");
-      try {
-        await navigator.clipboard.writeText(snippet);
-        copyBtn.textContent = "Copied";
-        window.setTimeout(() => {
-          copyBtn.textContent = "Copy snippet";
-        }, 1500);
-      } catch {
-        setBanner("Could not copy to clipboard.");
-      }
-    });
-    actions.appendChild(copyBtn);
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn btn-danger";
-    delBtn.textContent = "Delete";
-    delBtn.addEventListener("click", async () => {
-      try {
-        await bottega.db.exec("DELETE FROM x_history WHERE post_id = ?", [row.post_id]);
-        await refreshStateCache();
-        await loadPosts();
-      } catch (err) {
-        setBanner(err?.message || "Could not delete post.");
-      }
-    });
-    actions.appendChild(delBtn);
-
-    card.appendChild(actions);
-    listContainer.appendChild(card);
+    fragment.append(more);
   }
-  listContainer.scrollTop = prevScrollTop;
+  list.replaceChildren(fragment);
+  const find = (row) => list.querySelector(`[data-id="${CSS.escape(row.dataset.id)}"]`);
+  if (focused) find(focused)?.querySelector(".card").focus({ preventScroll: true });
+  const nextAnchor = anchor && find(anchor);
+  list.scrollTop = nextAnchor ? top + nextAnchor.offsetTop - anchorY : top;
+}
+
+async function loadPosts(offset = 0) {
+  const current = ++revision;
+  if (browserState?.panelOpen === false) return;
+  list.setAttribute("aria-busy", "true");
+  try {
+    const next = posts.slice(0, offset);
+    const nowMs = Date.now();
+    // Refresh every page already opened so the current post survives a close and reopen.
+    while (next.length < pageSize) {
+      const limit = Math.min(PAGE, pageSize - next.length);
+      const { sql, params } = buildRecallQuery({
+        search: search.value,
+        filter: activeFilter,
+        timeZone: datasetTimeZone,
+        limit: limit + 1,
+        offset: next.length,
+        nowMs,
+      });
+      const result = await bottega.db.query(sql, params, { limit });
+      if (current !== revision || browserState?.panelOpen === false) return;
+      next.push(...result.rows);
+      hasMore = result.hasMore;
+      if (!hasMore || !result.rows.length) break;
+    }
+    posts = next;
+    render();
+    if (offset > 0) list.querySelectorAll(".card")[offset]?.focus({ preventScroll: true });
+  } catch {
+    if (current === revision) showError(() => loadPosts(offset));
+  } finally {
+    if (current === revision) list.setAttribute("aria-busy", "false");
+  }
+}
+
+function showError(retry) {
+  const button = document.createElement("button");
+  button.className = "reset";
+  button.textContent = t("retry");
+  button.addEventListener("click", retry);
+  list.replaceChildren(t("loadFailed"), button);
+  list.setAttribute("aria-busy", "false");
+}
+
+async function refresh() {
+  await refreshStateCache();
+  await loadPosts();
 }
 
 function enqueueDbWrite(task) {
-  writeQueue = writeQueue.then(task).catch((err) => {
-    setBanner(err?.message || "Could not save reading history.");
+  writeQueue = writeQueue.then(task).catch(() => {
+    notify("saveFailed");
   });
 }
 
 function handleObserveEvent(event) {
-  if (!event) return;
+  if (!event || stateCache.paused) return;
   if (event.kind === "reset") {
     tracker.reset();
     return;
@@ -262,13 +265,7 @@ function handleObserveEvent(event) {
     tracker.handleLeave(event.itemKey);
     return;
   }
-  if (
-    !meetsVisibilityThreshold(
-      event.visibleHeight,
-      event.itemHeight,
-      event.viewportHeight,
-    )
-  ) {
+  if (!meetsVisibilityThreshold(event.visibleHeight, event.itemHeight, event.viewportHeight)) {
     return;
   }
   const parsed = parseXCardEvent(event);
@@ -313,128 +310,173 @@ function handleObserveEvent(event) {
       }
       return;
     }
-    await loadPosts();
   });
 }
 
-function parseOptionalPositiveInt(inputEl) {
-  const raw = inputEl.value.trim();
-  if (!raw) return null;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) return null;
-  return n;
+function selectFilter(value) {
+  clearTimeout(searchTimer);
+  pageSize = PAGE;
+  savedScroll = 0;
+  activeFilter = value;
+  for (const chip of filters) {
+    chip.setAttribute("aria-pressed", String(chip.dataset.filter === value));
+  }
+  list.scrollTop = 0;
 }
 
-async function previewRetention() {
-  const keepDays = parseOptionalPositiveInt(keepDaysInput);
-  const maxPosts = parseOptionalPositiveInt(maxPostsInput);
-  const policy = buildRetentionPolicyDescriptor({
-    timeZone: datasetTimeZone,
-    keepDays,
-    maxPosts,
-  });
-  const preview = await bottega.db.previewRetentionPolicy({ policy });
-  pendingRetentionPreview = { policy, preview };
-  retentionPreviewBox.hidden = false;
-  retentionPreviewBox.textContent = `Preview (${preview.dayKey}): will delete ${preview.rowsToDelete} posts and ${preview.eventRowsToDelete} view records.`;
-  applyRetentionBtn.hidden = false;
+function filterBy(value) {
+  selectFilter(value);
+  void loadPosts();
 }
 
-async function applyRetention() {
-  if (!pendingRetentionPreview) return;
-  const { policy, preview } = pendingRetentionPreview;
+search.addEventListener("input", () => {
+  revision++;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => filterBy(activeFilter), 140);
+});
+for (const chip of filters) {
+  chip.addEventListener("click", () => filterBy(chip.dataset.filter));
+}
+
+function resetPreview() {
+  pendingRetentionPreview = null;
+  previewBox.hidden = true;
+  byId("apply-retention-btn").hidden = true;
+  byId("preview-retention-btn").hidden = false;
+}
+
+byId("settings-toggle").addEventListener("click", () => {
+  if (!stateCache) return;
+  resetPreview();
+  byId("keep-days-input").value = stateCache.keepDays ?? "";
+  byId("max-posts-input").value = stateCache.maxPosts ?? "";
+  byId("meta-summary").textContent = t("zone", { zone: datasetTimeZone });
+  settings.showModal();
+});
+for (const close of document.querySelectorAll("[data-close]")) {
+  close.addEventListener("click", () => close.closest("dialog").close());
+}
+
+rules.addEventListener("input", resetPreview);
+rules.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (rules.inert) return;
+  rules.inert = true;
   try {
+    if (!pendingRetentionPreview) {
+      const policy = buildRetentionPolicyDescriptor({
+        timeZone: datasetTimeZone,
+        keepDays: byId("keep-days-input").valueAsNumber || null,
+        maxPosts: byId("max-posts-input").valueAsNumber || null,
+      });
+      const preview = await bottega.db.previewRetentionPolicy(policy);
+      pendingRetentionPreview = { policy, preview };
+      previewBox.textContent = t("impact", {
+        posts: preview.rowsToDelete,
+        views: preview.eventRowsToDelete,
+      });
+      previewBox.hidden = false;
+      byId("preview-retention-btn").hidden = true;
+      byId("apply-retention-btn").hidden = false;
+      return;
+    }
+    const { policy, preview } = pendingRetentionPreview;
     await bottega.db.applyRetentionPolicy({
       policy,
       expectedDataVersion: preview.dataVersion,
       expectedDayKey: preview.dayKey,
     });
-    pendingRetentionPreview = null;
-    retentionPreviewBox.hidden = true;
-    applyRetentionBtn.hidden = true;
-    setBanner("Retention rule updated.");
-    await refreshStateCache();
-    await loadPosts();
-  } catch (err) {
-    if (err?.code === "CONFLICT" || err?.code === "DAY_CHANGED") {
-      setBanner("Data or date changed while confirming. Preview refreshed.");
-      await previewRetention();
-      return;
-    }
-    setBanner(err?.message || "Could not apply retention rule.");
+    settings.close();
+    notify("applied");
+    await refresh();
+  } catch (error) {
+    resetPreview();
+    const stale = ["conflict", "day_changed"].includes(error?.code?.toLowerCase());
+    previewBox.textContent = t(stale ? "stale" : "saveFailed");
+    previewBox.hidden = false;
+  } finally {
+    rules.inert = false;
   }
-}
-
-async function clearAllHistory() {
-  await bottega.db.transaction(buildClearAllTransactionSteps());
-  await refreshStateCache();
-  await loadPosts();
-  setBanner("History cleared and recording paused.");
-}
-
-searchInput.addEventListener("input", () => {
-  searchQuery = searchInput.value;
-  window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => {
-    void loadPosts();
-  }, 140);
 });
 
-for (const btn of filterButtons) {
-  btn.addEventListener("click", () => {
-    activeFilter = btn.dataset.filter || "all";
-    for (const candidate of filterButtons) {
-      candidate.classList.toggle("active", candidate === btn);
+function confirmRemoval(post) {
+  if (!post) settings.close();
+  confirmation.returnValue = "";
+  confirmation.onclose = () => {
+    if (!post && confirmation.returnValue !== "deleted") settings.showModal();
+  };
+  byId("confirm-title").textContent = t(post ? "removeTitle" : "clearTitle");
+  byId("confirm-body").textContent = post ? post.body || "@" + post.handle : t("clearBody");
+  const submit = byId("confirm-delete");
+  submit.textContent = t(post ? "delete" : "clear");
+  submit.onclick = async () => {
+    submit.disabled = true;
+    try {
+      if (post) {
+        await bottega.db.exec("DELETE FROM x_history WHERE post_id = ?", [post.post_id]);
+      } else {
+        await bottega.db.transaction(buildClearAllTransactionSteps());
+        tracker.reset();
+        search.value = "";
+        selectFilter("all");
+      }
+      confirmation.close("deleted");
+      await refresh();
+    } catch {
+      byId("confirm-body").textContent = t("saveFailed");
+    } finally {
+      submit.disabled = false;
     }
-    void loadPosts();
-  });
+  };
+  confirmation.showModal();
 }
-
-settingsToggle.addEventListener("click", () => {
-  settingsPanel.hidden = !settingsPanel.hidden;
-});
-previewRetentionBtn.addEventListener("click", () => {
-  void previewRetention().catch((err) => setBanner(err?.message || "Preview failed."));
-});
-applyRetentionBtn.addEventListener("click", () => {
-  void applyRetention();
-});
-clearHistoryBtn.addEventListener("click", () => {
-  void clearAllHistory().catch((err) => setBanner(err?.message || "Could not clear history."));
-});
+byId("clear-history-btn").addEventListener("click", () => confirmRemoval(null));
 
 async function boot() {
-  if (!bottega?.db) {
-    setBanner("Bottega SDK is unavailable.");
-    return;
-  }
   try {
-    const metadata = await bottega.db.getMetadata();
-    if (metadata?.timeZone) {
-      datasetTimeZone = metadata.timeZone;
-      tracker = createSessionViewTracker({ timeZone: datasetTimeZone });
-    }
-    await bottega.db.migrate({
-      name: X_MIGRATION_NAME,
-      sql: buildInitMigrationSql(datasetTimeZone),
-      tables: X_TABLE_METADATA,
-    });
-    for (const table of HIDDEN_HELPER_TABLES) {
-      await bottega.db.setTableVisibility({ table, hidden: true });
-    }
-    await refreshStateCache();
-    await loadPosts();
-
-    if (typeof bottega.db.subscribe === "function") {
-      bottega.db.subscribe(["x_history", "x_views", "x_history_state"], () => {
-        void refreshStateCache().then(() => loadPosts());
+    const context = await bottega.init();
+    localize(context.locale);
+    const tables = await bottega.db.tables();
+    const history = tables.find((table) => table.name === "x_history");
+    if (!history) {
+      const metadata = await bottega.db.getMetadata();
+      await bottega.db.migrate({
+        name: X_MIGRATION_NAME,
+        sql: buildInitMigrationSql(metadata?.timeZone || datasetTimeZone),
+        tables: X_TABLE_METADATA,
       });
     }
-    if (bottega.browser && typeof bottega.browser.observe === "function") {
-      bottega.browser.observe(handleObserveEvent);
+    if (!history?.columns.some((column) => column.name === "repost_context")) {
+      await bottega.db.migrate(REPOST_MIGRATION);
     }
-  } catch (err) {
-    setBanner(err?.message || "Could not initialize X Reading History.");
+    for (const table of HIDDEN_HELPER_TABLES) {
+      if (!tables.find((item) => item.name === table)?.hidden) {
+        await bottega.db.setTableVisibility(table, true);
+      }
+    }
+    await refresh();
+    bottega.on("localechange", (locale) => {
+      localize(locale);
+      render();
+    });
+    bottega.db.subscribe(["x_history", "x_views", "x_history_state"], () => {
+      void refresh().catch(() => notify("loadFailed"));
+    });
+    bottega.browser.onStateChange((next) => {
+      const previous = browserState;
+      browserState = next;
+      if (next.panelOpen && !previous?.panelOpen) {
+        list.scrollTop = savedScroll;
+        void loadPosts();
+      } else if (previous?.detailOpen && !next.detailOpen && next.panelOpen) {
+        list.scrollTop = savedScroll;
+      } else if (!posts.length && next.capabilities.observe !== previous?.capabilities.observe) {
+        render();
+      }
+    });
+    bottega.browser.observe(handleObserveEvent);
+  } catch {
+    showError(boot);
   }
 }
 

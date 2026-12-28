@@ -12,6 +12,7 @@ import {
   buildClearAllTransactionSteps,
   buildInitMigrationSql,
   buildRecallQuery,
+  REPOST_MIGRATION,
   buildWriteViewTransactionSteps,
   calendarDayUtcRange,
   classifyWriteStopReason,
@@ -50,6 +51,7 @@ test("executes deferred-FK 4-step write, blocks stale post resurrection after re
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(buildInitMigrationSql("America/New_York"));
+  db.exec(REPOST_MIGRATION.sql);
 
   const post = {
     postId: "1900000000000000001",
@@ -150,6 +152,62 @@ test("executes deferred-FK 4-step write, blocks stale post resurrection after re
   assert.equal(stateAfterClear.clear_epoch, 2);
   assert.equal(stateAfterClear.paused, 1);
 
+  db.close();
+});
+
+test("adds repost context to an existing dataset without changing saved posts or views", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(buildInitMigrationSql("UTC"));
+  db.exec(`
+    INSERT INTO x_history (post_id, url, handle, body, first_seen_at, last_seen_at)
+    VALUES ('1', 'https://x.com/a/status/1', 'a', 'Original', '2026-12-24', '2026-12-25');
+    INSERT INTO x_views (event_id, post_id, seen_at) VALUES ('first', '1', '2026-12-24');
+  `);
+  db.exec(REPOST_MIGRATION.sql);
+  const { sql, params } = buildRecallQuery({ search: "original" });
+  const saved = db.prepare(sql).get(...params);
+  assert.equal(saved.post_id, "1");
+  assert.equal(saved.repost_context, null);
+  assert.equal(db.prepare("SELECT post_id FROM x_views WHERE event_id = 'first'").get().post_id, "1");
+  db.close();
+});
+
+test("searches both authors, matches mixed CJK spacing, and pages quoted posts in stable order", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(buildInitMigrationSql("UTC"));
+  db.exec(REPOST_MIGRATION.sql);
+  const now = "2026-12-27T02:00:00.000Z";
+  for (const id of ["1", "2", "3"]) {
+    const post = {
+      postId: id,
+      url: `https://x.com/alice/status/${id}`,
+      handle: "alice",
+      authorName: "Alice",
+      body: "用 AI 写作 100%",
+      repostContext: id === "1" ? "Sam reposted" : null,
+      quoteHandle: id === "2" ? null : "bob_dev",
+      quoteBody: id === "2" ? null : "Chart notes",
+      quoteUrl: null,
+      isPartial: 0,
+      postedAt: "2026-12-26T18:00:00.000Z",
+    };
+    runSteps(db, buildWriteViewTransactionSteps({
+      eventId: id, post, seenAt: now, clearEpoch: 1, deleteEpoch: 1,
+    }));
+  }
+  const ids = (search, filter = "all", offset = 0, limit = 10) => {
+    const { sql, params } = buildRecallQuery({
+      search, filter, offset, limit, nowMs: Date.parse(now), timeZone: "America/New_York",
+    });
+    return db.prepare(sql).all(...params).map((row) => row.post_id);
+  };
+  assert.deepEqual(ids("", "quotes"), ["1", "3"]);
+  assert.deepEqual(ids("Sam", "reposts"), ["1"]);
+  assert.deepEqual(ids("@BOB_dev chart", "quotes", 1, 1), ["3"]);
+  assert.deepEqual(ids("@alice 用AI写作 100%", "today"), ["1", "2", "3"]);
+  assert.deepEqual(ids("@bob%dev"), []);
+  assert.deepEqual(ids("Alice", "last2h"), []);
+  assert.deepEqual(ids("", "yesterday"), []);
   db.close();
 });
 

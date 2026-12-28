@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Bottega sanitized card snapshots (`AppBrowserObserveEvent`) for X `/home` cards.
- * [OUTPUT]: Pure JS parser supporting both `article[data-testid="tweet"]` and `div[role="article"][data-href]` layouts, nested quote extraction, ad exclusion, fail-closed truncation, visibility threshold, and 30s/midnight view deduplication.
+ * [OUTPUT]: X Home posts, repost context, quotes, ad exclusion, visibility and view deduplication for both card layouts.
  * [POS]: Sandbox-safe parser module bundled directly into the X App release archive (zero external dependencies).
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -284,6 +284,11 @@ export function parseXCardEvent(event) {
   if (!primaryStatus) return null;
 
   const skipQuote = (n) => n === quoteNode;
+  const context = findFirst(
+    root,
+    (n) => n.testId === "socialContext" || hasTag(n, "social"),
+    skipQuote,
+  );
   const authorNode = findFirst(
     root,
     (n) => n.testId === "User-Name" || hasTag(n, "author"),
@@ -316,6 +321,7 @@ export function parseXCardEvent(event) {
     url: primaryStatus.url,
     handle: primaryStatus.handle,
     authorName: authorName || null,
+    repostContext: truncateCodePoints(collectText(context), 256) || null,
     body: body || null,
     quoteHandle,
     quoteBody,

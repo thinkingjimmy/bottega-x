@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Whitelisted static release files in app.json and src/.
+ * [INPUT]: Whitelisted static release files, app.json, and bundled license notices.
  * [OUTPUT]: Self-contained release archive `dist/x-reader-v<version>.zip` and verified `dist/checksums.json`, enforcing zero external CDN/script/style URLs and excluding all private/git/test files.
  * [POS]: Release packager executed locally and by GitHub Actions immutable release workflow.
  * [PROTOCOL]: Update this header when making changes.
@@ -16,9 +16,12 @@ const DIST = path.join(ROOT, "dist");
 
 const RELEASE_WHITELIST = [
   { source: "app.json", archiveName: "app.json" },
+  { source: "LICENSE", archiveName: "LICENSE.txt" },
   { source: "src/index.html", archiveName: "index.html" },
   { source: "src/styles.css", archiveName: "styles.css" },
   { source: "src/app.mjs", archiveName: "app.mjs" },
+  { source: "src/rewind.mjs", archiveName: "rewind.mjs" },
+  { source: "src/strings.mjs", archiveName: "strings.mjs" },
   { source: "src/parser.mjs", archiveName: "parser.mjs" },
   { source: "src/schema.mjs", archiveName: "schema.mjs" },
 ];

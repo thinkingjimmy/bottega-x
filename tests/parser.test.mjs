@@ -28,6 +28,7 @@ test("parses classic article[data-testid=tweet] with nested quote, <br>, and emo
       tag: "article",
       testId: "tweet",
       children: [
+        { tag: "span", testId: "socialContext", text: "Alex reposted" },
         { tag: "div", testId: "User-Name", children: [{ text: "Alice Dev @alicedev" }] },
         {
           tag: "a",
@@ -62,6 +63,7 @@ test("parses classic article[data-testid=tweet] with nested quote, <br>, and emo
     path: "/alicedev/status/1900000000000000001",
     url: "https://x.com/alicedev/status/1900000000000000001",
     handle: "alicedev",
+    repostContext: "Alex reposted",
     authorName: "Alice Dev",
     body: "Line one\nLine two 🚀",
     quoteHandle: "bobdev",
@@ -88,6 +90,7 @@ test("parses modern div[role=article][data-href] with nodeMarkers and skips prom
       role: "article",
       path: "/newlayout/status/1900000000000000009",
       children: [
+        { tag: "span", tags: ["social"], text: "小雨 转帖了" },
         { tag: "div", tags: ["author"], children: [{ text: "New Author @newlayout" }] },
         { tag: "div", tags: ["text"], children: [{ text: "Modern card text" }] },
         { tag: "span", tags: ["time"], children: [{ text: "3h" }] },
@@ -96,6 +99,7 @@ test("parses modern div[role=article][data-href] with nodeMarkers and skips prom
   });
   assert.equal(regular?.postId, "1900000000000000009");
   assert.equal(regular?.authorName, "New Author");
+  assert.equal(regular?.repostContext, "小雨 转帖了");
   assert.equal(regular?.body, "Modern card text");
   assert.equal(regular?.postedAt, null);
 

@@ -1,4 +1,10 @@
 <!doctype html>
+<!--
+[INPUT]: Local Rewind controls and translated labels from the X App.
+[OUTPUT]: Searchable reading history with a separate retention dialog.
+[POS]: Sandboxed document inside Bottega's browser panel.
+[PROTOCOL]: Update this header when making changes.
+-->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -7,59 +13,144 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="root" class="app-shell">
-      <header class="topbar">
-        <div class="search-row">
+    <svg hidden xmlns="http://www.w3.org/2000/svg">
+      <symbol id="rewind" viewBox="0 0 24 24">
+        <path
+          d="M12 3.5a8.5 8.5 0 1 1-8.3 10.3h2.06A6.5 6.5 0 1 0 7.4 7.4L10 10H3.5V3.5l2.5 2.5A8.47 8.47 0 0 1 12 3.5Zm-1 4.25h1.75v4.27l3.13 1.8-.88 1.52-4-2.31V7.75Z"
+        />
+      </symbol>
+      <symbol id="magnify" viewBox="0 0 24 24">
+        <path
+          d="M10.25 3.75a6.5 6.5 0 1 0 3.96 11.65l4.32 4.32 1.41-1.41-4.32-4.32A6.5 6.5 0 0 0 10.25 3.75Zm-4.5 6.5a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0Z"
+        />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24">
+        <path
+          d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4Z"
+        />
+      </symbol>
+      <symbol id="trash" viewBox="0 0 24 24">
+        <path
+          d="M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h2l.8 10h6.4L16 9h2l-.95 12H6.95L6 9Zm4 1.5h1.5V17H10v-6.5Zm2.5 0H14V17h-1.5v-6.5Z"
+        />
+      </symbol>
+      <symbol id="repost" viewBox="0 0 24 24">
+        <path
+          d="M4.5 3.88 8.93 8.02 7.57 9.48 5.5 7.55V16c0 1.1.9 2 2 2H13v2H7.5c-2.21 0-4-1.79-4-4V7.55L1.43 9.48.07 8.02 4.5 3.88ZM16.5 6H11V4h5.5c2.21 0 4 1.79 4 4v8.45l2.07-1.93 1.36 1.46-4.43 4.14-4.43-4.14 1.36-1.46 2.07 1.93V8c0-1.1-.9-2-2-2Z"
+        />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <g stroke="currentColor" stroke-width="1.8" fill="none">
+          <rect x="8" y="8" width="13" height="13" rx="2" />
+          <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1" />
+        </g>
+      </symbol>
+    </svg>
+    <header>
+      <div class="row">
+        <div class="field">
           <input
             id="search-input"
             type="search"
-            class="search-input"
-            placeholder="Search posts, quotes, or @handles…"
+            class="search"
+            data-placeholder="search"
             autocomplete="off"
+            spellcheck="false"
           />
-          <button id="settings-toggle" type="button" class="btn btn-ghost">Settings</button>
+          <svg class="lead" aria-hidden="true"><use href="#magnify"></use></svg>
+          <span class="count" id="count"></span>
         </div>
-        <nav class="filter-bar" aria-label="Filter reading history">
-          <button type="button" class="chip active" data-filter="all">All</button>
-          <button type="button" class="chip" data-filter="today">Today</button>
-          <button type="button" class="chip" data-filter="yesterday">Yesterday</button>
-          <button type="button" class="chip" data-filter="last2h">Posted &lt; 2h</button>
-        </nav>
-      </header>
+        <button class="icon" id="settings-toggle" data-hint="settings" aria-haspopup="dialog">
+          <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          >
+            <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+            <circle cx="9" cy="7" r="3" />
+            <circle cx="15" cy="17" r="3" />
+          </svg>
+        </button>
+      </div>
+      <nav class="chips" data-hint="filters">
+        <button class="chip" data-filter="all" data-label="all" aria-pressed="true"></button>
+        <button class="chip" data-filter="today" data-label="today" aria-pressed="false"></button>
+        <button
+          class="chip"
+          data-filter="yesterday"
+          data-label="yesterday"
+          aria-pressed="false"
+        ></button>
+        <button
+          class="chip"
+          data-filter="last2h"
+          data-label="recent"
+          data-hint="recentHint"
+          aria-pressed="false"
+        ></button>
+        <button class="chip" data-filter="quotes" data-label="quotes" aria-pressed="false"></button>
+        <button
+          class="chip"
+          data-filter="reposts"
+          data-label="reposts"
+          aria-pressed="false"
+        ></button>
+      </nav>
+    </header>
+    <main id="list-container" class="list" tabindex="0" aria-busy="true" data-hint="history"></main>
+    <div id="status-banner" role="status" hidden></div>
 
-      <section id="settings-panel" class="settings-panel" hidden>
-        <div class="settings-header">
-          <h2>Retention &amp; Cleanup</h2>
-          <span id="meta-summary" class="muted"></span>
-        </div>
-        <div class="settings-grid">
-          <label class="field">
-            <span>Keep last N days (blank = forever)</span>
-            <input id="keep-days-input" type="number" min="1" max="3650" placeholder="Forever" />
-          </label>
-          <label class="field">
-            <span>Max posts (blank = unlimited)</span>
-            <input id="max-posts-input" type="number" min="1" max="1000000" placeholder="Unlimited" />
-          </label>
-        </div>
-        <div id="retention-preview" class="preview-box" hidden></div>
-        <div class="settings-actions">
-          <button id="preview-retention-btn" type="button" class="btn">Preview rule</button>
-          <button id="apply-retention-btn" type="button" class="btn btn-primary" hidden>
-            Confirm &amp; apply
-          </button>
-          <button id="clear-history-btn" type="button" class="btn btn-danger">
-            Clear all history
-          </button>
-        </div>
-      </section>
-
-      <div id="status-banner" class="status-banner" hidden></div>
-
-      <main id="list-container" class="list-container" aria-live="polite">
-        <div class="empty-state">Loading reading history…</div>
-      </main>
-    </div>
+    <dialog id="settings-panel" aria-labelledby="settings-title">
+      <div class="row">
+        <h2 id="settings-title" data-label="settings"></h2>
+        <button class="icon" data-close data-hint="close">
+          <svg aria-hidden="true"><use href="#close"></use></svg>
+        </button>
+      </div>
+      <form id="rules">
+        <label
+          ><span data-label="keepDays"></span>
+          <input id="keep-days-input" type="number" min="1" max="3650" data-placeholder="forever" />
+        </label>
+        <label
+          ><span data-label="maxPosts"></span>
+          <input
+            id="max-posts-input"
+            type="number"
+            min="1"
+            max="1000000"
+            data-placeholder="unlimited"
+          />
+        </label>
+        <p id="meta-summary"></p>
+        <p id="retention-preview" role="status" hidden></p>
+        <button
+          type="submit"
+          id="preview-retention-btn"
+          class="primary"
+          data-label="preview"
+        ></button>
+        <button
+          type="submit"
+          id="apply-retention-btn"
+          class="primary"
+          data-label="apply"
+          hidden
+        ></button>
+      </form>
+      <button id="clear-history-btn" class="danger" data-label="clear"></button>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="actions">
+        <button data-close data-label="cancel" autofocus></button>
+        <button id="confirm-delete" class="destructive"></button>
+      </div>
+    </dialog>
     <script type="module" src="./app.mjs"></script>
   </body>
 </html>

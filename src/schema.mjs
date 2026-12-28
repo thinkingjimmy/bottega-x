@@ -1,11 +1,17 @@
 /**
  * [INPUT]: Dataset timeZone, X post records, and retention parameters.
- * [OUTPUT]: ISO-8601 UTC 4-table migration with deferred FK & AFTER DELETE tombstone trigger, 4-step conditional guarded write transaction (with write-time max_posts trimming), body expansion, clear-all, retention descriptor, and timezone-consistent recall SQL builders.
+ * [OUTPUT]: Reading history migrations, guarded writes, retention, and time zone-aware Rewind queries.
  * [POS]: Database contract module bundled inside the X App package; operates solely over Bottega's generic `window.bottega.db` API.
  * [PROTOCOL]: Update this header when making changes.
  */
 
 export const X_MIGRATION_NAME = "001_x_history_init";
+
+// Older Apps can keep reading and writing this table without the optional field.
+export const REPOST_MIGRATION = {
+  name: "002_x_repost_context",
+  sql: "ALTER TABLE x_history ADD COLUMN repost_context TEXT",
+};
 
 export const X_TABLE_METADATA = [
   {
@@ -172,9 +178,9 @@ export function buildWriteViewTransactionSteps({
       sql: `
         INSERT INTO x_history (
           post_id, url, handle, author_name, body,
-          quote_handle, quote_body, quote_url,
+          quote_handle, quote_body, quote_url, repost_context,
           is_partial, posted_at, first_seen_at, last_seen_at, view_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT(post_id) DO UPDATE SET
           url = excluded.url,
           handle = excluded.handle,
@@ -195,6 +201,7 @@ export function buildWriteViewTransactionSteps({
           quote_handle = COALESCE(excluded.quote_handle, x_history.quote_handle),
           quote_body = COALESCE(excluded.quote_body, x_history.quote_body),
           quote_url = COALESCE(excluded.quote_url, x_history.quote_url),
+          repost_context = COALESCE(excluded.repost_context, x_history.repost_context),
           posted_at = COALESCE(x_history.posted_at, excluded.posted_at),
           first_seen_at = CASE WHEN excluded.first_seen_at < x_history.first_seen_at THEN excluded.first_seen_at ELSE x_history.first_seen_at END,
           last_seen_at = CASE WHEN excluded.last_seen_at > x_history.last_seen_at THEN excluded.last_seen_at ELSE x_history.last_seen_at END,
@@ -209,6 +216,7 @@ export function buildWriteViewTransactionSteps({
         post.quoteHandle,
         post.quoteBody,
         post.quoteUrl,
+        post.repostContext ?? null,
         post.isPartial,
         post.postedAt,
         seenAt,
@@ -400,7 +408,10 @@ export function calendarDayUtcRange(nowMs, timeZone, offsetDays = 0) {
   };
 }
 
-/** Build parameterized read-only recall SQL supporting keywords, Today/Yesterday, and Last 2h posted filter. */
+const SEARCH_FIELDS = ["h.body", "h.quote_body", "h.author_name", "h.repost_context", "'@' || h.handle", "'@' || h.quote_handle"];
+const CJK = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u;
+
+/** Search the whole dataset before paging. Calendar filters use view time, recent posts use publication time. */
 export function buildRecallQuery({
   search = "",
   filter = "all",
@@ -433,6 +444,10 @@ export function buildRecallQuery({
     `;
     params.push(range.startUtc, range.endUtc);
     seenExpr = "v.seen_at";
+  } else if (filter === "quotes") {
+    where.push("COALESCE(h.quote_handle, h.quote_body, h.quote_url) IS NOT NULL");
+  } else if (filter === "reposts") {
+    where.push("h.repost_context IS NOT NULL");
   } else if (filter === "last2h") {
     const cutoff = new Date(nowMs - 2 * 60 * 60_000).toISOString();
     const nowIso = new Date(nowMs).toISOString();
@@ -442,17 +457,21 @@ export function buildRecallQuery({
 
   for (const term of terms) {
     const pattern = `%${escapeLikeTerm(term.toLowerCase())}%`;
-    where.push(
-      "(LOWER(COALESCE(h.body, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.quote_body, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.author_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.handle, '')) LIKE ? ESCAPE '\\')",
-    );
-    params.push(pattern, pattern, pattern, pattern);
+    // Rewind ignores whitespace around CJK text such as "用 AI 写作".
+    const compact = CJK.test(term);
+    const predicates = SEARCH_FIELDS.map((field) => {
+      const value = compact ? `REPLACE(REPLACE(${field}, ' ', ''), '　', '')` : field;
+      params.push(pattern);
+      return `LOWER(${value}) LIKE ? ESCAPE '\\'`;
+    });
+    where.push(`(${predicates.join(" OR ")})`);
   }
 
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const sql = `
     SELECT
       h.post_id, h.url, h.handle, h.author_name, h.body,
-      h.quote_handle, h.quote_body, h.quote_url,
+      h.quote_handle, h.quote_body, h.quote_url, h.repost_context,
       h.is_partial, h.posted_at, h.first_seen_at, h.last_seen_at, h.view_count,
       ${seenExpr} AS matched_seen_at
     ${fromSql}
