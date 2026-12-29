@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Real node:sqlite database executing src/schema.mjs migration, 4-step transaction, tombstone anti-resurrection, max_posts write-time trim, and recall queries.
- * [OUTPUT]: Automated schema and concurrency invariant tests matching x-history.md v5.
+ * [OUTPUT]: Schema, privacy and concurrency invariants for history and personal lists.
  * [POS]: Database contract test suite for bottega-x.
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { LIBRARY_MIGRATION, openSteps, saveSteps, readArchive } from "../src/library.mjs";
 import {
   buildClearAllTransactionSteps,
   buildExpandBodyTransactionSteps,
@@ -269,4 +270,128 @@ test("filters the complete dataset by media and keeps previews tied to the saved
   runSteps(db, update);
   assert.equal(db.prepare("SELECT * FROM x_previews WHERE post_id = '3'").get(), undefined);
   db.close();
+});
+
+test("an account filter cannot fall back to the shared home feed or infer an open", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(buildInitMigrationSql());
+  db.exec(REPOST_MIGRATION.sql);
+  db.exec(PREVIEW_MIGRATION.sql);
+  db.exec(
+    "INSERT INTO x_history(post_id,url,handle,first_seen_at,last_seen_at) VALUES('123','https://x.com/a/status/123','a','2026-01-01','2026-01-02')",
+  );
+  db.exec(LIBRARY_MIGRATION.sql);
+  const query = buildRecallQuery({ collection: "opened", account: "alice" });
+  assert.equal(db.prepare(query.sql).all(...query.params).length, 0);
+});
+
+test("tracks confirmed opens once per event and isolates removals and archive replays", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys=ON");
+  for (const sql of [
+    buildInitMigrationSql(),
+    REPOST_MIGRATION.sql,
+    PREVIEW_MIGRATION.sql,
+    LIBRARY_MIGRATION.sql,
+  ])
+    db.exec(sql);
+  const first = "2026-12-28T19:00:00.000Z";
+  const last = "2026-12-29T19:00:00.000Z";
+  const open = { account: "alice", path: "/author/status/123" };
+  for (const [time, id] of [
+    [first, "one"],
+    [last, "two"],
+    [last, "two"],
+  ]) {
+    runSteps(db, openSteps(open, time, id, 1));
+  }
+  function rows(collection, account, filter = "all") {
+    const query = buildRecallQuery({ collection, account, filter, nowMs: Date.parse(last) });
+    return db.prepare(query.sql).all(...query.params);
+  }
+  const [post] = rows("opened", "alice");
+  assert.equal(post.first_seen_at, first);
+  assert.equal(post.last_seen_at, last);
+  assert.equal(post.view_count, 2);
+  assert.equal(rows("opened", "alice", "yesterday")[0].matched_seen_at, first);
+  assert.equal(rows("opened", "bob").length, 0);
+  const files = [
+    new File(
+      ['window.YTD.account.part0 = [{"account":{"username":"ALICE","email":"ignored"}}]'],
+      "account.js",
+    ),
+    new File(
+      ['window.YTD.like.part0 = [{"like":{"tweetId":"123","fullText":"Rain"}}];'],
+      "like.js",
+    ),
+    new File(['[{"bookmark":{"tweetId":"123"}},"456"]'], "bookmark.json"),
+    {
+      name: "direct-messages.js",
+      text() {
+        throw Error("Read unrelated section");
+      },
+    },
+  ];
+  const { account, records } = await readArchive(files);
+  db.prepare(
+    "INSERT INTO x_history(post_id,url,handle,body,is_partial,first_seen_at,last_seen_at) VALUES('123','https://x.com/author/status/123','author','Rai…',1,?,?)",
+  ).run(first, last);
+  runSteps(db, saveSteps({ collection: "likes", account, id: "123", source: "manual" }));
+  const replay = () =>
+    runSteps(
+      db,
+      records.flatMap((record) => saveSteps({ ...record, account })),
+    );
+  replay();
+  replay();
+  assert.equal(rows("likes", "alice").length, 1);
+  const complete = buildRecallQuery({ collection: "likes", account, search: "Rain" });
+  const [match] = db.prepare(complete.sql).all(...complete.params);
+  assert.equal(match?.body, "Rain");
+  assert.equal(match.is_partial, 0);
+  assert.equal(db.prepare("SELECT body FROM x_likes").get().body, "Rain");
+  db.exec("UPDATE x_history SET body='Sun… Show more', is_partial=1 WHERE post_id='123'");
+  runSteps(db, saveSteps({ collection: "bookmarks", account: "bob", id: "123", source: "manual" }));
+  assert.equal(rows("bookmarks", "bob")[0].is_partial, 1);
+  db.exec("UPDATE x_history SET body='Sun shines', is_partial=0 WHERE post_id='123'");
+  const sunshine = buildRecallQuery({ collection: "bookmarks", account: "bob", search: "shines" });
+  assert.equal(db.prepare(sunshine.sql).get(...sunshine.params)?.body, "Sun shines");
+  assert.equal(rows("bookmarks", "alice").length, 2);
+  assert.equal(rows("bookmarks", "alice", "today").length, 0);
+  const like = {
+    collection: "likes",
+    account,
+    id: "123",
+    source: "action",
+    clearEpoch: 1,
+    at: last,
+  };
+  runSteps(db, saveSteps({ ...like, account: "bob" }));
+  runSteps(db, saveSteps({ ...like, saved: false }));
+  replay();
+  assert.equal(rows("likes", "alice").length, 0);
+  assert.equal(rows("likes", "bob").length, 1);
+  assert.equal(rows("opened", "alice").length, 1);
+  runSteps(db, saveSteps(like));
+  assert.equal(rows("likes", "alice", "today").length, 1);
+  await assert.rejects(readArchive(files, "bob"));
+  await assert.rejects(
+    readArchive([new File(["window.YTD.like.part0=[]; alert(1)"], "like.js")], "alice"),
+  );
+  runSteps(db, buildClearAllTransactionSteps());
+  runSteps(db, openSteps(open, last, "late", 1));
+  assert.equal(rows("opened", "alice")[0].view_count, 2);
+  runSteps(db, saveSteps({ ...like, saved: false }));
+  runSteps(db, saveSteps({ ...like, id: "888" }));
+  assert.deepEqual(
+    rows("likes", "alice").map((row) => row.post_id),
+    ["123"],
+  );
+  db.exec("UPDATE x_history_state SET paused=0");
+  runSteps(db, saveSteps({ ...like, saved: false }));
+  runSteps(db, saveSteps({ ...like, id: "888" }));
+  assert.deepEqual(
+    rows("likes", "alice").map((row) => row.post_id),
+    ["123"],
+  );
 });

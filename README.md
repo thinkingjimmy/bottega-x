@@ -4,7 +4,7 @@ Browse X inside Bottega Desktop with searchable, local-first reading history.
 
 [![Install to Bottega](https://img.shields.io/badge/Install%20to-Bottega-111111?style=for-the-badge)](https://www.getbottega.app/apps/install/x-reader/)
 
-X 1.2.0 requires Bottega Desktop 0.2.12 or later with support for image previews. On Bottega 0.2.11 or earlier, [install X 1.1.0](https://www.getbottega.app/apps/install/x-reader/?version=1.1.0) or keep your existing copy.
+This development version targets Bottega Desktop 0.2.13 with App panels and scoped interaction events. X 1.2.0 requires Desktop 0.2.12.
 
 You can also paste the install link into Bottega Desktop under **Apps → Install from link**.
 
@@ -17,11 +17,28 @@ You can also paste the install link into Bottega Desktop under **Apps → Instal
 - **History settings** let you preview retention rules before applying them. Clearing history pauses recording until you resume. Deleting a post removes its previews. Upgrades keep your history. Older posts can gain previews when you see them again on Home.
 - **You own your data**: Saved in a dedicated isolated SQLite database visible in Bottega **Space** (`X Reading History`). Uninstalling the App preserves your history and retention rules.
 
+## The History tab
+
+History opens beside the feed on first use. Use the panel button to collapse it. The panel keeps your search and place while you use browser tabs. Select a post to open a detail page over the feed. Close the detail to return. Command-click or Control-click an external link to use your system browser.
+
+- **Recently seen** keeps your existing Home history. No other lists are inferred from it.
+- **Opened posts** records an explicit visit when the requested post appears. It stores the first visit, latest visit and number of opens. Refreshes, previews and media clicks do not count.
+- **Bookmarks and Likes** record changes you make to visible posts on Home or a post detail. The control must switch state and stay there. This is a local signal. X can reject a change later. Other devices, unsupported pages and missing account information can leave gaps.
+
+Personal lists are grouped by public username and post ID. Renames are not merged. These groups are local filters. Anyone with access to the dataset can select another username. Clearing reading history pauses recording and removes its previews. Manage each personal list separately. Removing a bookmark or like locally keeps a key to prevent old archives restoring it. Clearing the list removes those keys. Turning off recording leaves saved records in place.
+
+### Add older bookmarks and likes
+
+Open the official list to check X directly, or use **Save or import** to save a post link or ID. The computer where you installed the app stores these records, even when you use the app from another device. For an [X archive](https://help.x.com/en/managing-your-account/how-to-download-your-x-archive), unzip the download yourself. Choose the username and select only available like or bookmark sections from the data folder, such as `like.js` and `bookmark.js`. You can also select `account.js` to check the username. JSON and numbered parts are supported up to 128 MB per selection. The importer parses the data as JSON without executing scripts. It ignores unrelated files and fields. Some archives omit bookmarks, text or dates. Unknown dates stay unknown and do not match date filters.
+
+Closing the import dialog stops further batches. A batch already in progress can finish. Retry an interrupted import to fill in missing records. Repeated imports fill gaps without duplicating posts or treating missing entries as removals. Saving and removing local records never modifies X. Opening an official list does not import it. There is no background paging, polling, API subscription, API key or additional service.
+
 ## Privacy & security
 
 - **Local previews.** With your permission, Bottega reads public avatars, images and video covers from `pbs.twimg.com` on visible Home cards. It uses the browser cache when possible. Requests omit cookies and the referrer. The App receives small WebP images and can display them offline. Original media addresses and video files stay outside the App.
 - **Self-contained App.** The release includes all scripts and styles. Bottega verifies the archive against its SHA-256 checksum and blocks network requests from the App frame (`connect-src 'none'`).
-- **No project, terminal, or AI access**: This App can only read/write its own isolated Space dataset and receive sanitized home-feed card snapshots when you allow recording.
+- **Recording permission.** The host asks again when the observation scope changes. After approval it can send visible Home cards, the public username, opened post paths and confirmed button changes. No credentials, browser tabs or private messages are available to the App.
+- **Read-only Base access.** Each of `x_history`, `x_opened`, `x_bookmarks` and `x_likes` needs its own grant. An all-record grant covers all usernames in the selected table. Event logs, removal keys, settings and previews stay private. Revoke Base access separately from recording.
 - **Immutable releases**: Releases are published via GitHub Immutable Releases with verified `checksums.json` and whitelist-only packaging.
 
 ## Development & release

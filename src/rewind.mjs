@@ -106,7 +106,7 @@ function mediaGrid(raw, t) {
 }
 
 function card(post, labels, t, actions) {
-  const name = post.author_name || post.handle;
+  const name = post.author_name || post.handle || t("idOnly", { id: post.post_id });
   const posted = Date.parse(post.posted_at);
   const hasQuote = post.quote_handle || post.quote_body || post.quote_url;
   const row = h(
@@ -130,7 +130,7 @@ function card(post, labels, t, actions) {
           "span",
           { class: "meta" },
           h("b", { class: "name", dir: "auto", text: name }),
-          h("span", { class: "handle", text: "@" + post.handle }),
+          post.handle ? h("span", { class: "handle", text: "@" + post.handle }) : null,
           Number.isFinite(posted)
             ? h("time", {
                 class: "ago",
@@ -149,18 +149,28 @@ function card(post, labels, t, actions) {
             )
           : null,
         mediaGrid(post.media, t),
+        actions.collection === "opened"
+          ? h("span", { class: "opens", text: t("openings", { n: post.view_count }) })
+          : null,
       ),
     ),
   );
   const button = row.querySelector(".card");
   const seen = Date.parse(post.matched_seen_at);
-  button.setAttribute("aria-description", [
-    t("post"),
-    Number.isFinite(seen) ? t("seen", { time: labels.sessionLabel(seen) }) : null,
-    post.is_partial ? t("partial") : null,
-    post.view_count > 1 ? t("views", { n: post.view_count }) : null,
-  ].filter(Boolean).join(" · "));
-  button.addEventListener("click", () => actions.open(post, button));
+  button.setAttribute(
+    "aria-description",
+    [
+      t("post"),
+      Number.isFinite(seen) ? t("seen", { time: labels.sessionLabel(seen) }) : null,
+      post.is_partial ? t("partial") : null,
+      post.view_count > 1 ? t("views", { n: post.view_count }) : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  button.addEventListener("click", (event) => {
+    if (!event.target.closest(".avatar,.media,.media-label")) actions.open(post, button);
+  });
   const controls = h("div", { class: "quick" });
   for (const [action, glyph] of [
     ["copy", "copy"],
@@ -189,6 +199,10 @@ export function timeline(rows, labels, t, actions) {
         frag.append(h("div", { class: "sep", text: labels.sessionLabel(seen) }));
       }
       last = seen;
+    }
+    if (!Number.isFinite(seen) && last !== undefined) {
+      frag.append(h("div", { class: "sep", text: t("unknown") }));
+      last = undefined;
     }
     frag.append(card(post, labels, t, actions));
   }

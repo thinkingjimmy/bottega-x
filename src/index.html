@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 [INPUT]: Local Rewind controls and translated labels from the X App.
-[OUTPUT]: Rewind header, search, post filters, reading history and retention settings.
+[OUTPUT]: History tabs, search, post filters, local archive import and retention settings.
 [POS]: Sandboxed document inside Bottega's browser panel.
 [PROTOCOL]: Update this header when making changes.
 -->
@@ -55,12 +55,25 @@
     </svg>
     <header>
       <div class="heading">
-        <h1 data-label="history"></h1>
+        <nav class="collections" data-hint="library">
+          <button data-collection="history" data-label="history" aria-pressed="true"></button>
+          <button data-collection="opened" data-label="opened" aria-pressed="false"></button>
+          <button data-collection="bookmarks" data-label="bookmarks" aria-pressed="false"></button>
+          <button data-collection="likes" data-label="likes" aria-pressed="false"></button>
+        </nav>
         <span class="count" id="count"></span>
         <button class="icon" id="clear-history-btn" data-hint="clear" aria-haspopup="dialog">
           <svg aria-hidden="true"><use href="#trash"></use></svg>
         </button>
       </div>
+      <section id="personal" hidden>
+        <div class="row">
+          <button id="owner" aria-haspopup="dialog"></button>
+          <button id="official" data-label="official"></button>
+          <button id="add" data-label="add" aria-haspopup="dialog"></button>
+        </div>
+        <p id="scope"></p>
+      </section>
       <div class="field">
         <input
           id="search-input"
@@ -134,6 +147,28 @@
           data-label="apply"
           hidden
         ></button>
+      </form>
+    </dialog>
+    <dialog id="library-panel" aria-labelledby="library-title">
+      <div class="row">
+        <h2 id="library-title" data-label="library"></h2>
+        <button class="icon" data-close data-hint="close">
+          <svg aria-hidden="true"><use href="#close"></use></svg>
+        </button>
+      </div>
+      <form id="library-form">
+        <label><span data-label="account"></span>
+          <input id="account" placeholder="@username" required pattern="@?[a-zA-Z0-9_]{1,15}" autocomplete="off"/>
+        </label>
+        <div id="personal-save">
+          <label><span data-label="link"></span>
+            <input id="post-link" data-placeholder="linkHint" autocomplete="off"/>
+          </label>
+          <p data-label="archiveHelp"></p>
+          <input id="archive" type="file" multiple accept=".js,.json" data-hint="archive"/>
+        </div>
+        <p id="library-error" role="alert" hidden></p>
+        <button class="primary" id="library-submit" type="submit" data-label="apply"></button>
       </form>
     </dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">

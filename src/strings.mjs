@@ -1,12 +1,55 @@
 /**
  * [INPUT]: Bottega's UI locale.
- * [OUTPUT]: English and Chinese strings for reading history.
+ * [OUTPUT]: English and Chinese strings for history and personal lists.
  * [POS]: Local replacement for Rewind's browser extension messages.
  * [PROTOCOL]: Update this header when making changes.
  */
 
 const messages = {
   history: ["Recently seen", "最近看过"],
+  library: ["Local records", "本地记录"],
+  opened: ["Opened", "点开过"],
+  bookmarks: ["Bookmarks", "我的书签"],
+  likes: ["Likes", "我的点赞"],
+  openings: ["Opens · {n}", "点开 {n} 次"],
+  clearList: ["Clear local list", "清空本地列表"],
+  unknown: ["Date unknown", "日期未知"],
+  idOnly: ["Post {id}", "帖子 {id}"],
+  account: ["X username", "X 用户名"],
+  official: ["View on X", "在 X 查看"],
+  add: ["Save or import", "保存或导入"],
+  archive: ["X archive files", "X 档案文件"],
+  link: ["Save a post", "手动保存帖子"],
+  linkHint: ["Post URL or ID", "帖子链接或 ID"],
+  archiveHelp: [
+    "Or unzip your X archive and select like.js or bookmark.js in data, if available. Add account.js to verify the username. Records are saved on the computer where this app is installed.",
+    "或解压 X 档案，选择 data 中的 like.js 或 bookmark.js（如有）。可同时选择 account.js 核对用户名。记录保存在安装此应用的电脑上。",
+  ],
+  archiveError: [
+    "Check the username, post or archive files (up to 128 MB).",
+    "请检查用户名、帖子或档案文件（合计最多 128 MB）。",
+  ],
+  importFailed: [
+    "Import stopped after saving {n} records. Retry to finish.",
+    "导入已中断，已保存 {n} 条记录。重试可继续导入。",
+  ],
+  saved: ["Records updated", "记录已更新"],
+  localScope: [
+    "Saved on the computer where this app is installed. Some changes may be delayed or missing. Viewing a list on X does not import it.",
+    "记录保存在安装此应用的电脑上，可能有延迟或遗漏。查看 X 列表不会自动导入。",
+  ],
+  openScope: [
+    "Posts you opened while recording was on. Saved on the computer where this app is installed.",
+    "仅记录开启记录后点开并加载成功的帖子。记录保存在安装此应用的电脑上。",
+  ],
+  noOwner: ["Choose a username to view local records.", "请选择用户名以查看本地记录。"],
+  personalEmpty: ["No posts in this list yet", "此列表还没有帖子"],
+  personalRemove: ["Remove from local records?", "从本地记录中移除？"],
+  personalClear: ["Clear this local list?", "清空此本地列表？"],
+  personalBody: [
+    "This only affects {list} for @{owner} here. It does not change X or other lists.",
+    "仅移除该应用中 @{owner} 的「{list}」记录。不会更改 X 或其他列表。",
+  ],
   search: ["Search", "搜索"],
   images: ["Images", "图片"],
   videos: ["Videos", "视频"],
@@ -29,10 +72,7 @@ const messages = {
     "Enable recording in the toolbar to save posts you see on X Home.",
     "在顶部开启记录，保存你在 X 首页看过的帖子。",
   ],
-  closeToRecord: [
-    "Close this panel and browse X Home to record posts.",
-    "收起面板后，在 X 首页浏览的帖子会显示在这里。",
-  ],
+  closeToRecord: ["Browse X Home to record posts.", "你在 X 首页浏览的帖子会显示在这里。"],
   paused: ["History is paused", "已暂停保存阅读记录"],
   resume: ["Resume saving", "继续保存"],
   more: ["Show more", "显示更多"],
@@ -66,8 +106,8 @@ const messages = {
   clear: ["Clear history", "清空阅读记录"],
   clearTitle: ["Clear all history?", "清空全部阅读记录？"],
   clearBody: [
-    "This permanently deletes your saved posts and pauses saving.",
-    "保存的帖子将被永久删除，清空后会暂停保存。",
+    "This clears recently seen posts and pauses recording. Your other lists are unchanged.",
+    "清空最近看过的帖子并暂停记录。其他列表不受影响。",
   ],
   loadFailed: ["Could not load reading history.", "无法加载阅读记录。"],
   saveFailed: ["Could not save the changes.", "无法保存更改。"],

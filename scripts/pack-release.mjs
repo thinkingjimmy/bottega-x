@@ -22,6 +22,7 @@ const RELEASE_WHITELIST = [
   { source: "src/app.mjs", archiveName: "app.mjs" },
   { source: "src/rewind.mjs", archiveName: "rewind.mjs" },
   { source: "src/strings.mjs", archiveName: "strings.mjs" },
+  { source: "src/library.mjs", archiveName: "library.mjs" },
   { source: "src/parser.mjs", archiveName: "parser.mjs" },
   { source: "src/schema.mjs", archiveName: "schema.mjs" },
 ];
@@ -51,6 +52,7 @@ function computeObserveFingerprint(browser) {
             prefix: marker.prefix ?? null,
             suffix: marker.suffix ?? null,
           })),
+          ...(browser.observe.interactions && { interactions: browser.observe.interactions }),
           maxSnapshotBytes: browser.observe.maxSnapshotBytes ?? 32768,
           ...(browser.observe.thumbnails && { thumbnails: browser.observe.thumbnails }),
         }

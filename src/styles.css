@@ -1,7 +1,7 @@
 /*
  * [INPUT]: App theme and the width of Bottega's browser panel.
  * [OUTPUT]: Rewind drawer styles adapted from yetone/rewind-for-x (MIT, see LICENSE).
- * [POS]: The App owns the header and list. Bottega keeps the close control above the frame.
+ * [POS]: The fixed history tab owns the collection selector and the list.
  * [PROTOCOL]: Update this header when making changes.
  */
 :root {
@@ -92,17 +92,47 @@ header {
   align-items: center;
   height: 53px;
   gap: 10px;
-  /* Leave room for Bottega's close button. */
-  padding-right: 40px;
 }
-h1 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: 800;
+.collections {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: clamp(10px, 4vw, 22px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.collections button {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 0 7px;
+  border-bottom: 3px solid transparent;
+}
+.collections button[aria-pressed=true] {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+#personal, .opens, .count { font-size: 13px; color: var(--muted); }
+#personal p { margin: 4px 0 12px; line-height: 18px; }
+#personal button { color: var(--accent); font-weight: 600; }
+#owner { margin-right: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#library-form input { min-width: 0; max-width: 100%; }
+#library-form label { display: grid; gap: 4px; margin-bottom: 14px; }
+#library-form input:not([type=file]) {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  color: var(--fg);
+  background: var(--bg);
+}
+#library-submit { margin-top: 14px; }
+#library-error { color: var(--danger); }
+.opens { display: block; margin-top: 5px; }
+@media (max-width: 390px) {
+  .heading, .collections { gap: 8px; }
+  .collections button { font-size: 13px; }
+  .count { display: none; }
 }
 .count {
   color: var(--muted);
