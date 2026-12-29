@@ -54,7 +54,8 @@ let account = null;
 let detectedAccount = null;
 const viewState = new Map();
 const library = byId("library-panel");
-let importing = false;
+const libraryForm = byId("library-form");
+let importing = null;
 let refreshTimer;
 let restoreScroll = null;
 let searchTimer;
@@ -186,7 +187,8 @@ function viewKey() {
 }
 
 function selectCollection(next, owner = account) {
-  if (next === collection && owner === account) return;
+  if (next === collection && owner === account) return updateLibrary();
+  if (library.open && importing) library.close();
   viewState.set(viewKey(), { filter: activeFilter, search: search.value, savedScroll, pageSize });
   account = owner;
   collection = next;
@@ -214,7 +216,20 @@ byId("official").addEventListener("click", () => {
   bottega.browser.openDetail(path).catch(() => notify("openFailed"));
 });
 
+function resetImport() {
+  importing = null;
+  libraryForm.inert = false;
+}
+
+library.addEventListener("close", () => {
+  if (!library.open && importing) {
+    resetImport();
+    void writeQueue.then(() => loadPosts());
+  }
+});
+
 function chooseLibrary() {
+  resetImport();
   byId("account").value = account || "";
   byId("library-error").hidden = true;
   byId("personal-save").hidden = collection === "opened";
@@ -224,51 +239,61 @@ function chooseLibrary() {
 }
 byId("owner").addEventListener("click", chooseLibrary);
 byId("add").addEventListener("click", chooseLibrary);
-byId("library-form").addEventListener("submit", async (event) => {
+libraryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (importing) return;
   const owner = normalizeAccount(byId("account").value);
   const files = byId("archive").files;
   const link = byId("post-link").value.trim();
-  importing = true;
-  byId("library-form").inert = true;
+  const job = Symbol();
+  const active = () => importing === job && library.open;
+  importing = job;
+  libraryForm.inert = true;
+  byId("library-error").hidden = true;
+  let writing = false;
+  let committed = 0;
   try {
     if (!owner) throw Error("Invalid account");
     let target = collection;
+    let records = [];
     if (files.length) {
-      const { records } = await readArchive(files, owner);
+      ({ records } = await readArchive(files, owner));
       if (!records.some((item) => item.collection === target)) target = records[0].collection;
-      for (let i = 0; i < records.length; i += 32) {
-        const steps = records
-          .slice(i, i + 32)
-          .flatMap((item) => saveSteps({ ...item, account: owner }));
-        await bottega.db.transaction(steps);
-      }
     } else if (link) {
       const url = URL.parse(link);
       if (url && !["https://x.com", "https://twitter.com"].includes(url.origin))
         throw Error("Invalid URL");
       const post = postFromPath(url ? url.pathname : "/i/status/" + link);
-      await bottega.db.transaction(
-        saveSteps({
-          ...post,
-          account: owner,
-          collection,
-          at: new Date().toISOString(),
-          source: "manual",
-        }),
-      );
+      records.push({ ...post, collection, at: new Date().toISOString(), source: "manual" });
     }
+    for (let i = 0; i < records.length; i += 32) {
+      if (!active()) return;
+      const steps = records
+        .slice(i, i + 32)
+        .flatMap((item) => saveSteps({ ...item, account: owner }));
+      writing = true;
+      const result = await queueWrite(() => active() && bottega.db.transaction(steps));
+      if (!active()) return;
+      committed += result.results.reduce((count, step) => count + step.changes, 0);
+    }
+    if (!active()) return;
+    resetImport();
     library.close();
-    selectCollection(target, owner);
-    await loadPosts();
-    if (files.length || link) notify("saved");
+    if (target === collection && owner === account) void loadPosts();
+    else selectCollection(target, owner);
+    if (records.length) notify("saved");
   } catch {
-    byId("library-error").hidden = false;
-    byId("library-error").textContent = t("archiveError");
+    if (!active()) return;
+    if (writing) void loadPosts();
+    const error = byId("library-error");
+    error.hidden = false;
+    error.textContent = !writing
+      ? t("archiveError")
+      : files.length
+        ? t("importFailed", { n: committed })
+        : t("saveFailed");
   } finally {
-    byId("library-form").inert = false;
-    importing = false;
+    if (active()) resetImport();
   }
 });
 
@@ -413,10 +438,15 @@ async function refresh() {
   await loadPosts();
 }
 
+// A clear must follow any batch already in flight, even after the dialog closes.
+function queueWrite(task) {
+  const result = writeQueue.then(task);
+  writeQueue = result.catch(() => {});
+  return result;
+}
+
 function enqueueDbWrite(task) {
-  writeQueue = writeQueue.then(task).catch(() => {
-    notify("saveFailed");
-  });
+  void queueWrite(task).catch(() => notify("saveFailed"));
 }
 
 function handleObserveEvent(event) {
@@ -637,15 +667,16 @@ function confirmRemoval(post) {
     try {
       if (target !== "history") {
         const table = libraryTable(target);
-        if (post) await bottega.db.transaction(removeSteps(target, owner, post.post_id));
-        else
-          await bottega.db.transaction([
-            { sql: `DELETE FROM ${table} WHERE account=?`, params: [owner] },
-            {
-              sql: "DELETE FROM x_removed WHERE account=? AND collection=?",
-              params: [owner, target],
-            },
-          ]);
+        const steps = post
+          ? removeSteps(target, owner, post.post_id)
+          : [
+              { sql: `DELETE FROM ${table} WHERE account=?`, params: [owner] },
+              {
+                sql: "DELETE FROM x_removed WHERE account=? AND collection=?",
+                params: [owner, target],
+              },
+            ];
+        await queueWrite(() => bottega.db.transaction(steps));
       } else if (post) {
         await bottega.db.exec("DELETE FROM x_history WHERE post_id = ?", [post.post_id]);
       } else {

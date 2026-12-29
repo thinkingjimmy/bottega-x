@@ -29,9 +29,9 @@ Personal lists are grouped by public username and post ID. Renames are not merge
 
 ### Add older bookmarks and likes
 
-Open the official list to check X directly, or use **Save or import** to save a post link or ID to this computer. For an [X archive](https://help.x.com/en/managing-your-account/how-to-download-your-x-archive), unzip the download yourself. Choose the username and select only available like or bookmark sections from the data folder, such as `like.js` and `bookmark.js`. You can also select `account.js` to check the username. JSON and numbered parts are supported up to 128 MB per selection. The importer parses the data as JSON without executing scripts. It ignores unrelated files and fields. Some archives omit bookmarks, text or dates. Unknown dates stay unknown and do not match date filters.
+Open the official list to check X directly, or use **Save or import** to save a post link or ID. The computer where you installed the app stores these records, even when you use the app from another device. For an [X archive](https://help.x.com/en/managing-your-account/how-to-download-your-x-archive), unzip the download yourself. Choose the username and select only available like or bookmark sections from the data folder, such as `like.js` and `bookmark.js`. You can also select `account.js` to check the username. JSON and numbered parts are supported up to 128 MB per selection. The importer parses the data as JSON without executing scripts. It ignores unrelated files and fields. Some archives omit bookmarks, text or dates. Unknown dates stay unknown and do not match date filters.
 
-Repeated imports fill gaps without duplicating posts or treating missing entries as removals. Saving and removing local records never modifies X. Opening an official list does not import it. There is no background paging, polling, API subscription, API key or additional service.
+Closing the import dialog stops further batches. A batch already in progress can finish. Retry an interrupted import to fill in missing records. Repeated imports fill gaps without duplicating posts or treating missing entries as removals. Saving and removing local records never modifies X. Opening an official list does not import it. There is no background paging, polling, API subscription, API key or additional service.
 
 ## Privacy & security
 

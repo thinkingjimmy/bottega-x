@@ -333,6 +333,10 @@ test("tracks confirmed opens once per event and isolates removals and archive re
     },
   ];
   const { account, records } = await readArchive(files);
+  db.prepare(
+    "INSERT INTO x_history(post_id,url,handle,body,is_partial,first_seen_at,last_seen_at) VALUES('123','https://x.com/author/status/123','author','R…',1,?,?)",
+  ).run(first, last);
+  runSteps(db, saveSteps({ collection: "likes", account, id: "123", source: "manual" }));
   const replay = () =>
     runSteps(
       db,
@@ -341,7 +345,11 @@ test("tracks confirmed opens once per event and isolates removals and archive re
   replay();
   replay();
   assert.equal(rows("likes", "alice").length, 1);
-  assert.equal(rows("likes", "alice")[0].body, "Rain");
+  const complete = buildRecallQuery({ collection: "likes", account, search: "ain" });
+  const [match] = db.prepare(complete.sql).all(...complete.params);
+  assert.equal(match?.body, "Rain");
+  assert.equal(match.is_partial, 0);
+  assert.equal(db.prepare("SELECT body FROM x_likes").get().body, "Rain");
   assert.equal(rows("bookmarks", "alice").length, 2);
   assert.equal(rows("bookmarks", "alice", "today").length, 0);
   const like = {

@@ -15,7 +15,7 @@ const savedTable = (name) => `
 export const LIBRARY_MIGRATION = {
   name: "004_x_library",
   tables: [
-    { name: "x_opened", description: "Posts opened on this computer, by account." },
+    { name: "x_opened", description: "Posts opened in this installation, by account." },
     { name: "x_bookmarks", description: "Local bookmarks and archive entries, by account." },
     { name: "x_likes", description: "Local likes and archive entries, by account." },
     { name: "x_open_events", description: "Internal opening times for calendar filters." },
@@ -34,6 +34,7 @@ export const LIBRARY_MIGRATION = {
       FOREIGN KEY (account,post_id) REFERENCES x_opened(account,post_id) ON DELETE CASCADE
         DEFERRABLE INITIALLY DEFERRED
     );
+    CREATE INDEX x_open_events_by_post ON x_open_events(account, post_id);
     CREATE INDEX x_opened_dates ON x_open_events(account, opened_at, post_id);
     ${savedTable("x_bookmarks")}
     ${savedTable("x_likes")}
@@ -151,7 +152,9 @@ export function saveSteps({
         SELECT ?,?,?,?,COALESCE(?,(SELECT body FROM x_history WHERE post_id=?)),?,?
         WHERE NOT EXISTS (SELECT 1 FROM x_removed WHERE account=? AND post_id=? AND collection=?)
         ON CONFLICT(account,post_id) DO UPDATE SET
-          handle=COALESCE(handle,excluded.handle),body=COALESCE(body,excluded.body),
+          handle=COALESCE(handle,excluded.handle),
+          body=CASE WHEN length(excluded.body)>COALESCE(length(body),0)
+                    THEN excluded.body ELSE body END,
           saved_at=${archive ? "COALESCE(saved_at,excluded.saved_at)" : "excluded.saved_at"},
           source=${archive ? "source" : "excluded.source"}`,
       params: [
@@ -216,7 +219,7 @@ export async function readArchive(files, selectedAccount) {
       records.set(key, {
         collection: kind + "s",
         id,
-        body: body || previous?.body,
+        body: (previous?.body?.length ?? 0) > (body?.length ?? 0) ? previous.body : body,
         at: at || previous?.at,
         source: "archive",
       });

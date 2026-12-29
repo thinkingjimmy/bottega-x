@@ -496,10 +496,12 @@ export function buildRecallQuery({
     const table = libraryTable(collection);
     const opened = collection === "opened";
     const time = opened ? "l.last_opened_at" : "l.saved_at";
+    const fuller = "length(l.body) > COALESCE(length(p.body),0)";
     fromSql = `FROM (
       SELECT l.post_id,COALESCE(p.url,l.url) url,COALESCE(l.handle,p.handle) handle,
-        p.author_name,COALESCE(p.body,l.body) body,p.quote_handle,p.quote_body,p.quote_url,
-        p.repost_context,p.is_partial,p.posted_at,
+        p.author_name,CASE WHEN ${fuller} THEN l.body ELSE p.body END body,
+        p.quote_handle,p.quote_body,p.quote_url,p.repost_context,
+        CASE WHEN ${fuller} THEN 0 ELSE p.is_partial END is_partial,p.posted_at,
         ${opened ? "l.first_opened_at" : time} first_seen_at,${time} last_seen_at,
         ${opened ? "l.open_count" : "1"} view_count
       FROM ${table} l LEFT JOIN x_history p ON p.post_id=l.post_id WHERE l.account=?
