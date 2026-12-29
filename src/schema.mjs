@@ -5,6 +5,8 @@
  * [PROTOCOL]: Update this header when making changes.
  */
 
+import { libraryTable, normalizeAccount } from "./library.mjs";
+
 export const X_MIGRATION_NAME = "001_x_history_init";
 
 // Older Apps can keep reading and writing this table without the optional field.
@@ -62,7 +64,14 @@ export const X_TABLE_METADATA = [
   },
 ];
 
-export const HIDDEN_HELPER_TABLES = ["x_views", "x_history_state", "x_deleted_posts", "x_previews"];
+export const HIDDEN_HELPER_TABLES = [
+  "x_views",
+  "x_history_state",
+  "x_deleted_posts",
+  "x_previews",
+  "x_open_events",
+  "x_removed",
+];
 
 export function buildInitMigrationSql(timeZone = "UTC") {
   const escapedTz = String(timeZone).replace(/'/g, "''");
@@ -448,11 +457,21 @@ export function calendarDayUtcRange(nowMs, timeZone, offsetDays = 0) {
   };
 }
 
-const SEARCH_FIELDS = ["h.body", "h.quote_body", "h.author_name", "h.repost_context", "'@' || h.handle", "'@' || h.quote_handle"];
+const SEARCH_FIELDS = [
+  "h.post_id",
+  "h.body",
+  "h.quote_body",
+  "h.author_name",
+  "h.repost_context",
+  "'@' || h.handle",
+  "'@' || h.quote_handle",
+];
 const CJK = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u;
 
 /** Search the whole dataset before paging. Calendar filters use view time, recent posts use publication time. */
 export function buildRecallQuery({
+  collection = "history",
+  account = null,
   search = "",
   filter = "all",
   timeZone = "UTC",
@@ -472,7 +491,38 @@ export function buildRecallQuery({
   let fromSql = "FROM x_history AS h";
   let seenExpr = "h.last_seen_at";
 
-  if (filter === "today" || filter === "yesterday") {
+  const calendar = filter === "today" || filter === "yesterday";
+  if (collection !== "history") {
+    const table = libraryTable(collection);
+    const opened = collection === "opened";
+    const time = opened ? "l.last_opened_at" : "l.saved_at";
+    fromSql = `FROM (
+      SELECT l.post_id,COALESCE(p.url,l.url) url,COALESCE(l.handle,p.handle) handle,
+        p.author_name,COALESCE(p.body,l.body) body,p.quote_handle,p.quote_body,p.quote_url,
+        p.repost_context,p.is_partial,p.posted_at,
+        ${opened ? "l.first_opened_at" : time} first_seen_at,${time} last_seen_at,
+        ${opened ? "l.open_count" : "1"} view_count
+      FROM ${table} l LEFT JOIN x_history p ON p.post_id=l.post_id WHERE l.account=?
+    ) h`;
+    params.push(normalizeAccount(account));
+    if (calendar) {
+      const { startUtc, endUtc } = calendarDayUtcRange(
+        nowMs,
+        timeZone,
+        filter === "today" ? 0 : -1,
+      );
+      if (opened) {
+        fromSql += ` JOIN (SELECT post_id,max(opened_at) AS opened_at FROM x_open_events
+          WHERE account=? AND opened_at>=? AND opened_at<? GROUP BY post_id) o ON o.post_id=h.post_id`;
+        params.push(normalizeAccount(account));
+        seenExpr = "o.opened_at";
+      } else {
+        where.push("h.last_seen_at >= ? AND h.last_seen_at < ?");
+      }
+      params.push(startUtc, endUtc);
+    }
+  }
+  if (calendar && collection === "history") {
     const range = calendarDayUtcRange(nowMs, timeZone, filter === "today" ? 0 : -1);
     fromSql = `
       FROM x_history AS h

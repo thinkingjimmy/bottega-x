@@ -1,6 +1,6 @@
 /**
- * [INPUT]: Bottega sandbox SDK (`window.bottega.db`, `window.bottega.browser`), local `./parser.mjs`, and `./schema.mjs`.
- * [OUTPUT]: Rewind search, filters, private preview storage, retention settings, and cleanup controls.
+ * [INPUT]: Bottega sandbox SDK (`window.bottega.db`, `window.bottega.browser`), card parser, history and library SQL.
+ * [OUTPUT]: Searchable history, account lists, archive import, retention and cleanup.
  * [POS]: Entry script for the self-contained X App package running inside Bottega's strict-sandbox iframe.
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -21,6 +21,16 @@ import {
   classifyWriteStopReason,
 } from "./schema.mjs";
 
+import {
+  LIBRARY_MIGRATION,
+  libraryTable,
+  normalizeAccount,
+  openSteps,
+  postFromPath,
+  readArchive,
+  removeSteps,
+  saveSteps,
+} from "./library.mjs";
 import { timeline, timelineLabels, emptyState } from "./rewind.mjs";
 import { translator } from "./strings.mjs";
 
@@ -39,6 +49,14 @@ const PAGE = 80;
 let locale = "en";
 let t = translator(locale);
 let activeFilter = "all";
+let collection = "history";
+let account = null;
+let detectedAccount = null;
+const viewState = new Map();
+const library = byId("library-panel");
+let importing = false;
+let refreshTimer;
+let restoreScroll = null;
 let searchTimer;
 let statusTimer;
 let revision = 0;
@@ -103,7 +121,7 @@ async function refreshStateCache() {
 
 async function copy(post) {
   const snippet = [
-    `@${post.handle}`,
+    post.handle && "@" + post.handle,
     post.body,
     [post.quote_handle && "@" + post.quote_handle, post.quote_body].filter(Boolean).join(" "),
     post.url,
@@ -134,22 +152,134 @@ async function copy(post) {
 }
 
 const actions = {
+  get collection() {
+    return collection;
+  },
   copy,
   remove: confirmRemoval,
   open(post, button) {
     button.focus({ preventScroll: true });
     bottega.browser
-      .openDetail(`/${post.handle}/status/${post.post_id}`)
+      .openDetail(`/${post.handle || "i"}/status/${post.post_id}`)
       .catch(() => notify("openFailed"));
   },
 };
 
-// Bottega keeps the App mounted at 1px wide while the panel is collapsed.
+function updateLibrary() {
+  const personal = collection !== "history";
+  byId("personal").hidden = !personal;
+  const clear = byId("clear-history-btn");
+  clear.title = t(personal ? "clearList" : "clear");
+  clear.setAttribute("aria-label", clear.title);
+  byId("owner").textContent = account ? "@" + account : t("account");
+  byId("scope").textContent = t(collection === "opened" ? "openScope" : "localScope");
+  byId("official").hidden = collection === "opened" || !account || detectedAccount !== account;
+  byId("add").hidden = collection === "opened";
+  list.setAttribute("aria-label", t(collection));
+  for (const tab of document.querySelectorAll("[data-collection]")) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.collection === collection));
+  }
+}
+
+function viewKey() {
+  return collection === "history" ? collection : collection + ":" + account;
+}
+
+function selectCollection(next, owner = account) {
+  if (next === collection && owner === account) return;
+  viewState.set(viewKey(), { filter: activeFilter, search: search.value, savedScroll, pageSize });
+  account = owner;
+  collection = next;
+  revision++;
+  const previous = viewState.get(viewKey());
+  search.value = previous?.search || "";
+  selectFilter(previous?.filter || "all");
+  pageSize = previous?.pageSize || PAGE;
+  savedScroll = restoreScroll = previous?.savedScroll || 0;
+  posts = [];
+  total = 0;
+  list.replaceChildren();
+  byId("count").textContent = "";
+  byId("clear-history-btn").disabled = true;
+  updateLibrary();
+  if (stateCache) void loadPosts();
+}
+
+for (const tab of document.querySelectorAll("[data-collection]")) {
+  tab.addEventListener("click", () => selectCollection(tab.dataset.collection));
+}
+
+byId("official").addEventListener("click", () => {
+  const path = collection === "bookmarks" ? "/i/bookmarks" : "/" + account + "/likes";
+  bottega.browser.openDetail(path).catch(() => notify("openFailed"));
+});
+
+function chooseLibrary() {
+  byId("account").value = account || "";
+  byId("library-error").hidden = true;
+  byId("personal-save").hidden = collection === "opened";
+  byId("archive").value = "";
+  byId("post-link").value = "";
+  library.showModal();
+}
+byId("owner").addEventListener("click", chooseLibrary);
+byId("add").addEventListener("click", chooseLibrary);
+byId("library-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (importing) return;
+  const owner = normalizeAccount(byId("account").value);
+  const files = byId("archive").files;
+  const link = byId("post-link").value.trim();
+  importing = true;
+  byId("library-form").inert = true;
+  try {
+    if (!owner) throw Error("Invalid account");
+    let target = collection;
+    if (files.length) {
+      const { records } = await readArchive(files, owner);
+      if (!records.some((item) => item.collection === target)) target = records[0].collection;
+      for (let i = 0; i < records.length; i += 32) {
+        const steps = records
+          .slice(i, i + 32)
+          .flatMap((item) => saveSteps({ ...item, account: owner }));
+        await bottega.db.transaction(steps);
+      }
+    } else if (link) {
+      const url = URL.parse(link);
+      if (url && !["https://x.com", "https://twitter.com"].includes(url.origin))
+        throw Error("Invalid URL");
+      const post = postFromPath(url ? url.pathname : "/i/status/" + link);
+      await bottega.db.transaction(
+        saveSteps({
+          ...post,
+          account: owner,
+          collection,
+          at: new Date().toISOString(),
+          source: "manual",
+        }),
+      );
+    }
+    library.close();
+    selectCollection(target, owner);
+    await loadPosts();
+    if (files.length || link) notify("saved");
+  } catch {
+    byId("library-error").hidden = false;
+    byId("library-error").textContent = t("archiveError");
+  } finally {
+    byId("library-form").inert = false;
+    importing = false;
+  }
+});
+
+// A kept-mounted hidden tab has no layout. Preserve the last actual scroll position.
 list.addEventListener("scroll", () => {
-  if (list.clientWidth > 1) savedScroll = list.scrollTop;
+  if (list.clientWidth > 1 && browserState?.panelOpen !== false && restoreScroll === null)
+    savedScroll = list.scrollTop;
 });
 
 function render() {
+  updateLibrary();
   const top = list.scrollTop;
   const focused = document.activeElement.closest(".post");
   const visibleTop =
@@ -162,7 +292,18 @@ function render() {
       : null;
   const anchorY = anchor?.offsetTop;
   byId("count").textContent = total ? String(total) : "";
-  byId("clear-history-btn").disabled = !posts.length;
+  byId("clear-history-btn").disabled = collection === "history" ? !posts.length : !account;
+  if (
+    !posts.length &&
+    collection !== "history" &&
+    (!account || (!search.value && activeFilter === "all"))
+  ) {
+    const empty = document.createElement("div");
+    empty.className = "note";
+    empty.textContent = t(account ? "personalEmpty" : "noOwner");
+    list.replaceChildren(empty);
+    return;
+  }
   if (!posts.length) {
     list.replaceChildren(
       emptyState({
@@ -202,9 +343,12 @@ function render() {
   }
   list.replaceChildren(fragment);
   const find = (row) => list.querySelector(`[data-id="${CSS.escape(row.dataset.id)}"]`);
-  if (focused) find(focused)?.querySelector(".card").focus({ preventScroll: true });
+  if (focused && document.hasFocus())
+    find(focused)?.querySelector(".card")?.focus({ preventScroll: true });
   const nextAnchor = anchor && find(anchor);
-  list.scrollTop = nextAnchor ? top + nextAnchor.offsetTop - anchorY : top;
+  list.scrollTop = restoreScroll ?? (nextAnchor ? top + nextAnchor.offsetTop - anchorY : top);
+  restoreScroll = null;
+  savedScroll = list.scrollTop;
 }
 
 async function loadPosts(offset = 0) {
@@ -214,6 +358,8 @@ async function loadPosts(offset = 0) {
   try {
     const next = posts.slice(0, offset);
     const criteria = {
+      collection,
+      account,
       search: search.value,
       filter: activeFilter,
       timeZone: datasetTimeZone,
@@ -274,7 +420,47 @@ function enqueueDbWrite(task) {
 }
 
 function handleObserveEvent(event) {
-  if (!event || stateCache.paused) return;
+  if (!event) return;
+  if (event.kind === "account") {
+    const owner = normalizeAccount(event.account);
+    if (owner !== detectedAccount) {
+      detectedAccount = owner;
+      if (collection === "history") account = owner;
+      else selectCollection(collection, owner);
+    }
+    return;
+  }
+  if (stateCache.paused) return;
+  if (["opened", "like", "bookmark"].includes(event.kind)) {
+    const owner = normalizeAccount(event.account);
+    if (!owner || owner !== detectedAccount || browserState?.capabilities.observe !== "granted")
+      return;
+    const at = new Date().toISOString();
+    const epoch = stateCache.clearEpoch;
+    const steps =
+      event.kind === "opened"
+        ? openSteps(event, at, crypto.randomUUID(), epoch)
+        : saveSteps({
+            ...postFromPath(event.path),
+            collection: event.kind + "s",
+            account: owner,
+            source: "action",
+            saved: event.saved,
+            clearEpoch: epoch,
+            at,
+          });
+    enqueueDbWrite(async () => {
+      if (
+        owner !== detectedAccount ||
+        stateCache.paused ||
+        stateCache.clearEpoch !== epoch ||
+        browserState?.capabilities.observe !== "granted"
+      )
+        return;
+      await bottega.db.transaction(steps);
+    });
+    return;
+  }
   if (event.kind === "reset") {
     tracker.reset();
     return;
@@ -335,6 +521,7 @@ function selectFilter(value) {
   clearTimeout(searchTimer);
   pageSize = PAGE;
   savedScroll = 0;
+  restoreScroll = null;
   activeFilter = value;
   for (const chip of filters) {
     chip.setAttribute("aria-pressed", String(chip.dataset.filter === value));
@@ -437,12 +624,29 @@ rules.addEventListener("submit", async (event) => {
 function confirmRemoval(post) {
   byId("confirm-title").textContent = t(post ? "removeTitle" : "clearTitle");
   byId("confirm-body").textContent = post ? post.body || "@" + post.handle : t("clearBody");
+  const target = collection;
+  const owner = account;
+  if (target !== "history") {
+    byId("confirm-title").textContent = t(post ? "personalRemove" : "personalClear");
+    byId("confirm-body").textContent = t("personalBody", { list: t(target), owner });
+  }
   const submit = byId("confirm-delete");
-  submit.textContent = t(post ? "delete" : "clear");
+  submit.textContent = t(post ? "delete" : target === "history" ? "clear" : "clearList");
   submit.onclick = async () => {
     submit.disabled = true;
     try {
-      if (post) {
+      if (target !== "history") {
+        const table = libraryTable(target);
+        if (post) await bottega.db.transaction(removeSteps(target, owner, post.post_id));
+        else
+          await bottega.db.transaction([
+            { sql: `DELETE FROM ${table} WHERE account=?`, params: [owner] },
+            {
+              sql: "DELETE FROM x_removed WHERE account=? AND collection=?",
+              params: [owner, target],
+            },
+          ]);
+      } else if (post) {
         await bottega.db.exec("DELETE FROM x_history WHERE post_id = ?", [post.post_id]);
       } else {
         await bottega.db.transaction(buildClearAllTransactionSteps());
@@ -482,22 +686,65 @@ async function boot() {
     if (!tables.some((table) => table.name === "x_previews")) {
       await bottega.db.migrate(PREVIEW_MIGRATION);
     }
+    if (!tables.some((table) => table.name === "x_opened")) {
+      await bottega.db.migrate(LIBRARY_MIGRATION);
+    }
     for (const table of HIDDEN_HELPER_TABLES) {
       if (!tables.find((item) => item.name === table)?.hidden) {
         await bottega.db.setTableVisibility(table, true);
       }
     }
-    await refresh();
+    await refreshStateCache();
+    const meta = await bottega.db.getMetadata();
+    if (!meta.retentionPolicy) {
+      const policy = buildRetentionPolicyDescriptor({ timeZone: datasetTimeZone, ...stateCache });
+      const preview = await bottega.db.previewRetentionPolicy(policy);
+      if (!preview.rowsToDelete && !preview.eventRowsToDelete) {
+        await bottega.db.applyRetentionPolicy({
+          policy,
+          expectedDataVersion: preview.dataVersion,
+          expectedDayKey: preview.dayKey,
+        });
+      }
+    }
+    await loadPosts();
     bottega.on("localechange", (locale) => {
       localize(locale);
       render();
     });
-    bottega.db.subscribe(["x_history", "x_views", "x_history_state", "x_previews"], () => {
-      void refresh().catch(() => notify("loadFailed"));
-    });
+    bottega.db.subscribe(
+      [
+        "x_history",
+        "x_views",
+        "x_history_state",
+        "x_previews",
+        "x_opened",
+        "x_likes",
+        "x_bookmarks",
+      ],
+      ({ tables }) => {
+        if (tables.includes("x_history_state")) void refreshStateCache();
+        if (
+          importing ||
+          !tables.some(
+            (table) =>
+              table === "x_" + collection || table === "x_previews" || table === "x_history",
+          )
+        )
+          return;
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => void loadPosts(), 120);
+      },
+    );
     bottega.browser.onStateChange((next) => {
       const previous = browserState;
       browserState = next;
+      if (previous?.capabilities.observe === "granted" && next.capabilities.observe !== "granted") {
+        detectedAccount = null;
+        if (collection === "history") account = null;
+        else selectCollection(collection, null);
+        tracker.reset();
+      }
       if (next.panelOpen && !previous?.panelOpen) {
         list.scrollTop = savedScroll;
         void loadPosts();

@@ -5,15 +5,15 @@
   "description": "Browse X with searchable local reading history.",
   "icon": "globe",
   "entry": "index.html",
-  "tables": ["x_history"],
+  "tables": ["x_history", "x_opened", "x_bookmarks", "x_likes"],
   "sdk": "1",
-  "minClientVersion": "0.2.12",
-  "schemaVersion": 1,
+  "minClientVersion": "0.2.13",
+  "schemaVersion": 2,
+  "panel": { "initiallyOpen": true },
   "browser": {
     "origin": "https://x.com",
     "startPath": "/home",
-    "panelHeader": "app",
-    "detailPaths": ["/{handle}/status/{digits}"],
+    "detailPaths": ["/{handle}/status/{digits}", "/i/bookmarks", "/{handle}/likes"],
     "observe": {
       "paths": ["/home"],
       "scope": "main",
@@ -35,6 +35,13 @@
         { "tag": "promoted", "attr": "id", "suffix": "-promoted" },
         { "tag": "ad", "attr": "data-testid", "prefix": "placementTracking" }
       ],
+      "interactions": {
+        "profileLink": "a[data-testid=\"AppTabBar_Profile_Link\"]",
+        "like": "[data-testid=\"like\"]",
+        "unlike": "[data-testid=\"unlike\"]",
+        "bookmark": "[data-testid=\"bookmark\"]",
+        "unbookmark": "[data-testid=\"removeBookmark\"]"
+      },
       "maxSnapshotBytes": 32768,
       "thumbnails": {
         "origin": "https://pbs.twimg.com",
