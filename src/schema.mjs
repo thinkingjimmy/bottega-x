@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Dataset timeZone, X post records, and retention parameters.
- * [OUTPUT]: Reading history migrations, guarded writes, retention, and time zone-aware Rewind queries.
+ * [OUTPUT]: Guarded history writes, private preview storage, retention, and filtered Rewind queries.
  * [POS]: Database contract module bundled inside the X App package; operates solely over Bottega's generic `window.bottega.db` API.
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -11,6 +11,21 @@ export const X_MIGRATION_NAME = "001_x_history_init";
 export const REPOST_MIGRATION = {
   name: "002_x_repost_context",
   sql: "ALTER TABLE x_history ADD COLUMN repost_context TEXT",
+};
+
+// Keep binary previews out of the searchable Space table. Deleting a post removes its previews.
+export const PREVIEW_MIGRATION = {
+  name: "003_x_previews",
+  tables: [{ name: "x_previews", description: "Local avatar and media thumbnails for saved posts." }],
+  sql: `
+    CREATE TABLE x_previews (
+      post_id TEXT NOT NULL REFERENCES x_history(post_id) ON DELETE CASCADE,
+      slot INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      data_url TEXT,
+      PRIMARY KEY (post_id, slot)
+    )
+  `,
 };
 
 export const X_TABLE_METADATA = [
@@ -47,7 +62,7 @@ export const X_TABLE_METADATA = [
   },
 ];
 
-export const HIDDEN_HELPER_TABLES = ["x_views", "x_history_state", "x_deleted_posts"];
+export const HIDDEN_HELPER_TABLES = ["x_views", "x_history_state", "x_deleted_posts", "x_previews"];
 
 export function buildInitMigrationSql(timeZone = "UTC") {
   const escapedTz = String(timeZone).replace(/'/g, "''");
@@ -116,12 +131,30 @@ END;
 `.trim();
 }
 
+function previewSteps(post) {
+  const rows = [];
+  if (post.avatar) rows.push([post.postId, 0, "avatar", post.avatar]);
+  post.media?.forEach(({ kind, dataUrl }, index) => rows.push([post.postId, index + 1, kind, dataUrl]));
+  if (!rows.length) return [];
+  return [{
+    sql: `
+      INSERT INTO x_previews (post_id, slot, kind, data_url)
+      VALUES ${rows.map(() => "(?, ?, ?, ?)").join(", ")}
+      ON CONFLICT(post_id, slot) DO UPDATE SET
+        kind = excluded.kind,
+        data_url = excluded.data_url
+      WHERE excluded.data_url IS NOT NULL OR kind <> excluded.kind
+    `,
+    params: rows.flat(),
+  }];
+}
+
 /**
- * 4-step conditional guarded transaction for recording one X post view (`x-history.md` §4.1):
+ * Conditional guarded transaction for recording one X post view (`x-history.md` §4.1):
  * - Step 0: readOnly snapshot of state + duplicate/tombstone checks
  * - Step 1: guarded INSERT OR IGNORE INTO x_views (`onZeroChanges: "stop"`)
  * - Step 2: UPSERT x_history (preserving earliest first_seen, latest last_seen, complete body; never deleting tombstones)
- * - Step 3: enforce `max_posts` cap before COMMIT
+ * - Save previews, then enforce the post limit before commit.
  */
 export function buildWriteViewTransactionSteps({
   eventId,
@@ -223,6 +256,7 @@ export function buildWriteViewTransactionSteps({
         seenAt,
       ],
     },
+    ...previewSteps(post),
     {
       sql: `
         DELETE FROM x_history
@@ -256,14 +290,22 @@ export function classifyWriteStopReason(step0Row, reqClearEpoch, reqDeleteEpoch,
   return "skipped";
 }
 
-/** Update expanded post text on home timeline without incrementing `view_count`. */
+/** Fill in late text or media without counting another view or reviving a deleted post. */
 export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch }) {
   return [
     {
+      onZeroChanges: "stop",
       sql: `
         UPDATE x_history
-        SET body = ?,
-            is_partial = CASE WHEN ? = 0 THEN 0 ELSE is_partial END
+        SET body = CASE
+              WHEN incoming.text IS NOT NULL AND (
+                body IS NULL OR (is_partial = 1 AND incoming.partial = 0)
+                OR (is_partial = incoming.partial AND length(incoming.text) > length(body))
+              ) THEN incoming.text ELSE body END,
+            is_partial = CASE
+              WHEN incoming.text IS NOT NULL AND (body IS NULL OR incoming.partial = 0)
+              THEN incoming.partial ELSE is_partial END
+        FROM (SELECT ? AS text, ? AS partial) AS incoming
         WHERE post_id = ?
           AND EXISTS (
             SELECT 1 FROM x_history_state
@@ -276,7 +318,6 @@ export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch 
             SELECT 1 FROM x_deleted_posts
             WHERE post_id = ? AND deleted_epoch >= ?
           )
-          AND (body IS NULL OR length(?) > length(body) OR (is_partial = 1 AND ? = 0))
       `,
       params: [
         post.body,
@@ -286,10 +327,9 @@ export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch 
         deleteEpoch,
         post.postId,
         deleteEpoch,
-        post.body ?? "",
-        post.isPartial,
       ],
     },
+    ...previewSteps(post),
   ];
 }
 
@@ -417,6 +457,7 @@ export function buildRecallQuery({
   filter = "all",
   timeZone = "UTC",
   nowMs = Date.now(),
+  countOnly = false,
   limit = 50,
   offset = 0,
 }) {
@@ -444,6 +485,9 @@ export function buildRecallQuery({
     `;
     params.push(range.startUtc, range.endUtc);
     seenExpr = "v.seen_at";
+  } else if (filter === "images" || filter === "videos") {
+    where.push("EXISTS (SELECT 1 FROM x_previews WHERE post_id = h.post_id AND kind = ?)");
+    params.push(filter === "images" ? "image" : "video");
   } else if (filter === "quotes") {
     where.push("COALESCE(h.quote_handle, h.quote_body, h.quote_url) IS NOT NULL");
   } else if (filter === "reposts") {
@@ -468,11 +512,15 @@ export function buildRecallQuery({
   }
 
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  if (countOnly) return { sql: `SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, params };
   const sql = `
     SELECT
       h.post_id, h.url, h.handle, h.author_name, h.body,
       h.quote_handle, h.quote_body, h.quote_url, h.repost_context,
       h.is_partial, h.posted_at, h.first_seen_at, h.last_seen_at, h.view_count,
+      (SELECT data_url FROM x_previews WHERE post_id = h.post_id AND slot = 0) AS avatar,
+      (SELECT json_group_array(json_object('kind', kind, 'dataUrl', data_url) ORDER BY slot)
+        FROM x_previews WHERE post_id = h.post_id AND slot > 0 HAVING COUNT(*) > 0) AS media,
       ${seenExpr} AS matched_seen_at
     ${fromSql}
     ${whereSql}

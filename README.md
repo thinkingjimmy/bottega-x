@@ -10,13 +10,15 @@ Browse X inside Bottega Desktop with searchable, local-first reading history.
 
 - **Browse X inside Bottega Desktop**: Uses your shared built-in browser profile. Sign-in stays local and uninstalling this App never signs you out.
 - **Opt-in reading history**: Observation stays off until you explicitly allow it. Only visible cards on `/home` are parsed from Bottega's sanitized snapshots (ads, DMs, inputs, and dialogs are excluded).
-- **Reading history** groups posts by viewing session. Search post text, authors, quoted handles, and repost context. Filter by viewing day, publication in the last two hours, quotes, or reposts. Open a card to read the original without leaving Home.
-- **History settings** let you preview a retention rule, clear saved posts, and resume saving after a clear. Existing posts stay in place on upgrade. Only new views can supply repost context.
+- **Recently seen** groups posts by viewing session. Search text or authors and filter by images, videos, quotes, or reposts. Select a card or its preview to read the original without leaving Home.
+- **Time filters** sit at the end of the search box. Find posts you saw today or yesterday, or posts published in the last two hours.
+- **History settings** let you preview retention rules before applying them. Clearing history pauses recording until you resume. Deleting a post removes its previews. Upgrades keep your history. Older posts can gain previews when you see them again on Home.
 - **You own your data**: Saved in a dedicated isolated SQLite database visible in Bottega **Space** (`X Reading History`). Uninstalling the App preserves your history and retention rules.
 
 ## Privacy & security
 
-- **Zero external scripts or CDNs**: Everything in a release archive is self-contained static HTML/JS/CSS verified against SHA-256 and strict no-external-script CSP (`connect-src 'none'`).
+- **Local previews.** With your permission, Bottega reads public avatars, images and video covers from `pbs.twimg.com` on visible Home cards. It uses the browser cache when possible. Requests omit cookies and the referrer. The App receives small WebP images and can display them offline. Original media addresses and video files stay outside the App.
+- **Self-contained App.** The release includes all scripts and styles. Bottega verifies the archive against its SHA-256 checksum and blocks network requests from the App frame (`connect-src 'none'`).
 - **No project, terminal, or AI access**: This App can only read/write its own isolated Space dataset and receive sanitized home-feed card snapshots when you allow recording.
 - **Immutable releases**: Releases are published via GitHub Immutable Releases with verified `checksums.json` and whitelist-only packaging.
 

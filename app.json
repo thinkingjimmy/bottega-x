@@ -12,6 +12,7 @@
   "browser": {
     "origin": "https://x.com",
     "startPath": "/home",
+    "panelHeader": "app",
     "detailPaths": ["/{handle}/status/{digits}"],
     "observe": {
       "paths": ["/home"],
@@ -34,7 +35,18 @@
         { "tag": "promoted", "attr": "id", "suffix": "-promoted" },
         { "tag": "ad", "attr": "data-testid", "prefix": "placementTracking" }
       ],
-      "maxSnapshotBytes": 32768
+      "maxSnapshotBytes": 32768,
+      "thumbnails": {
+        "origin": "https://pbs.twimg.com",
+        "paths": [
+          { "prefix": "/profile_images", "kind": "avatar" },
+          { "prefix": "/media", "kind": "image" },
+          { "prefix": "/ext_tw_video_thumb", "kind": "video" },
+          { "prefix": "/amplify_video_thumb", "kind": "video" },
+          { "prefix": "/tweet_video_thumb", "kind": "video" },
+          { "prefix": "/card_img", "kind": "card" }
+        ]
+      }
     }
   }
 }

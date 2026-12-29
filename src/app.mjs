@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Bottega sandbox SDK (`window.bottega.db`, `window.bottega.browser`), local `./parser.mjs`, and `./schema.mjs`.
- * [OUTPUT]: Rewind reading history and App actions, live sanitized card ingestion, atomic retention settings, and cleanup controls.
+ * [OUTPUT]: Rewind search, filters, private preview storage, retention settings, and cleanup controls.
  * [POS]: Entry script for the self-contained X App package running inside Bottega's strict-sandbox iframe.
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -9,6 +9,7 @@ import { createSessionViewTracker, meetsVisibilityThreshold, parseXCardEvent } f
 import {
   HIDDEN_HELPER_TABLES,
   REPOST_MIGRATION,
+  PREVIEW_MIGRATION,
   X_MIGRATION_NAME,
   X_TABLE_METADATA,
   buildClearAllTransactionSteps,
@@ -28,6 +29,7 @@ const byId = (id) => document.getElementById(id);
 const search = byId("search-input");
 const filters = document.querySelectorAll("[data-filter]");
 const list = byId("list-container");
+const options = byId("options");
 const settings = byId("settings-panel");
 const rules = byId("rules");
 const confirmation = byId("confirm");
@@ -44,6 +46,7 @@ let posts = [];
 let pageSize = PAGE;
 let savedScroll = 0;
 let hasMore = false;
+let total = 0;
 let pendingRetentionPreview = null;
 let browserState;
 let datasetTimeZone = "UTC";
@@ -63,9 +66,11 @@ function localize(value) {
     element.setAttribute("aria-label", element.placeholder);
   }
   for (const element of document.querySelectorAll("[data-hint]")) {
-    element.title = t(element.dataset.hint);
-    element.setAttribute("aria-label", element.title);
+    const hint = t(element.dataset.hint);
+    if (element.tagName === "BUTTON") element.title = hint;
+    element.setAttribute("aria-label", hint);
   }
+  updateFilterLabels();
 }
 
 function notify(key) {
@@ -156,7 +161,8 @@ function render() {
         )
       : null;
   const anchorY = anchor?.offsetTop;
-  byId("count").textContent = posts.length ? String(posts.length) + (hasMore ? "+" : "") : "";
+  byId("count").textContent = total ? String(total) : "";
+  byId("clear-history-btn").disabled = !posts.length;
   if (!posts.length) {
     list.replaceChildren(
       emptyState({
@@ -207,24 +213,36 @@ async function loadPosts(offset = 0) {
   list.setAttribute("aria-busy", "true");
   try {
     const next = posts.slice(0, offset);
-    const nowMs = Date.now();
+    const criteria = {
+      search: search.value,
+      filter: activeFilter,
+      timeZone: datasetTimeZone,
+      nowMs: Date.now(),
+    };
+    let moreAvailable = false;
     // Refresh every page already opened so the current post survives a close and reopen.
     while (next.length < pageSize) {
       const limit = Math.min(PAGE, pageSize - next.length);
       const { sql, params } = buildRecallQuery({
-        search: search.value,
-        filter: activeFilter,
-        timeZone: datasetTimeZone,
+        ...criteria,
         limit: limit + 1,
         offset: next.length,
-        nowMs,
       });
       const result = await bottega.db.query(sql, params, { limit });
       if (current !== revision || browserState?.panelOpen === false) return;
       next.push(...result.rows);
-      hasMore = result.hasMore;
-      if (!hasMore || !result.rows.length) break;
+      moreAvailable = result.hasMore;
+      if (!moreAvailable || !result.rows.length) break;
     }
+    if (moreAvailable && !offset) {
+      const { sql, params } = buildRecallQuery({ ...criteria, countOnly: true });
+      const count = await bottega.db.query(sql, params);
+      if (current !== revision || browserState?.panelOpen === false) return;
+      total = count.rows[0].total;
+    } else if (!moreAvailable) {
+      total = next.length;
+    }
+    hasMore = moreAvailable;
     posts = next;
     render();
     if (offset > 0) list.querySelectorAll(".card")[offset]?.focus({ preventScroll: true });
@@ -321,7 +339,17 @@ function selectFilter(value) {
   for (const chip of filters) {
     chip.setAttribute("aria-pressed", String(chip.dataset.filter === value));
   }
+  updateFilterLabels();
   list.scrollTop = 0;
+}
+
+function updateFilterLabels() {
+  const time = options.querySelector('[aria-pressed="true"]');
+  const all = document.querySelector('[data-filter="all"]');
+  all.textContent = time ? time.textContent + " ×" : t("all");
+  all.setAttribute("aria-pressed", String(activeFilter === "all" || Boolean(time)));
+  if (time) all.setAttribute("aria-label", t("showAll"));
+  else all.removeAttribute("aria-label");
 }
 
 function filterBy(value) {
@@ -335,7 +363,13 @@ search.addEventListener("input", () => {
   searchTimer = setTimeout(() => filterBy(activeFilter), 140);
 });
 for (const chip of filters) {
-  chip.addEventListener("click", () => filterBy(chip.dataset.filter));
+  chip.addEventListener("click", () => {
+    if (options.contains(chip)) {
+      options.hidePopover();
+      byId("options-toggle").focus();
+    }
+    filterBy(chip.dataset.filter);
+  });
 }
 
 function resetPreview() {
@@ -347,6 +381,7 @@ function resetPreview() {
 
 byId("settings-toggle").addEventListener("click", () => {
   if (!stateCache) return;
+  options.hidePopover();
   resetPreview();
   byId("keep-days-input").value = stateCache.keepDays ?? "";
   byId("max-posts-input").value = stateCache.maxPosts ?? "";
@@ -400,11 +435,6 @@ rules.addEventListener("submit", async (event) => {
 });
 
 function confirmRemoval(post) {
-  if (!post) settings.close();
-  confirmation.returnValue = "";
-  confirmation.onclose = () => {
-    if (!post && confirmation.returnValue !== "deleted") settings.showModal();
-  };
   byId("confirm-title").textContent = t(post ? "removeTitle" : "clearTitle");
   byId("confirm-body").textContent = post ? post.body || "@" + post.handle : t("clearBody");
   const submit = byId("confirm-delete");
@@ -449,6 +479,9 @@ async function boot() {
     if (!history?.columns.some((column) => column.name === "repost_context")) {
       await bottega.db.migrate(REPOST_MIGRATION);
     }
+    if (!tables.some((table) => table.name === "x_previews")) {
+      await bottega.db.migrate(PREVIEW_MIGRATION);
+    }
     for (const table of HIDDEN_HELPER_TABLES) {
       if (!tables.find((item) => item.name === table)?.hidden) {
         await bottega.db.setTableVisibility(table, true);
@@ -459,7 +492,7 @@ async function boot() {
       localize(locale);
       render();
     });
-    bottega.db.subscribe(["x_history", "x_views", "x_history_state"], () => {
+    bottega.db.subscribe(["x_history", "x_views", "x_history_state", "x_previews"], () => {
       void refresh().catch(() => notify("loadFailed"));
     });
     bottega.browser.onStateChange((next) => {

@@ -1,7 +1,7 @@
 /*
  * [INPUT]: App theme and the width of Bottega's browser panel.
  * [OUTPUT]: Rewind drawer styles adapted from yetone/rewind-for-x (MIT, see LICENSE).
- * [POS]: The App document owns the list. Bottega owns the title and close control.
+ * [POS]: The App owns the header and list. Bottega keeps the close control above the frame.
  * [PROTOCOL]: Update this header when making changes.
  */
 :root {
@@ -14,10 +14,11 @@
   --hover: #f7f9f9;
   --press: #e7eced;
   --field: #eff3f4;
-  --accent: #147aba;
+  --accent: #1d9bf0;
   --danger: #c10007;
   font:
-    14px/20px -apple-system,
+    15px/20px TwitterChirp,
+    -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     Roboto,
@@ -29,11 +30,11 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0a0a0a;
+  --bg: #000;
   --fg: #e7e9ea;
   --muted: #98a2aa;
-  --line: #25292c;
-  --edge: #3e4449;
+  --line: #2f3336;
+  --edge: #4b4e52;
   --hover: #151719;
   --press: #292d30;
   --field: #202327;
@@ -82,8 +83,37 @@ button:disabled {
   outline-offset: -2px;
 }
 header {
-  padding: 12px;
+  flex: none;
+  padding: 0 16px 12px;
   border-bottom: 1px solid var(--line);
+}
+.heading {
+  display: flex;
+  align-items: center;
+  height: 53px;
+  gap: 10px;
+  /* Leave room for Bottega's close button. */
+  padding-right: 40px;
+}
+h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#clear-history-btn {
+  margin-left: auto;
+}
+#clear-history-btn:enabled:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 .row {
   display: flex;
@@ -92,8 +122,8 @@ header {
   gap: 8px;
 }
 .icon {
-  height: 34px;
-  width: 34px;
+  height: 36px;
+  width: 36px;
   flex: none;
   border-radius: 999px;
   display: inline-grid;
@@ -117,8 +147,8 @@ header {
 }
 .field .lead {
   position: absolute;
-  left: 13px;
-  top: 10px;
+  left: 16px;
+  top: 12px;
   width: 18px;
   height: 18px;
   color: var(--muted);
@@ -126,8 +156,8 @@ header {
 }
 .search {
   width: 100%;
-  height: 38px;
-  padding: 0 54px 0 38px;
+  height: 42px;
+  padding: 0 48px 0 44px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: var(--field);
@@ -145,23 +175,55 @@ header {
 .search::placeholder {
   color: var(--muted);
 }
-.count {
+#options-toggle {
   position: absolute;
-  right: 14px;
-  top: 9px;
+  right: 3px;
+  top: 3px;
+}
+#options-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+#options-toggle:has(+ :popover-open) {
+  color: var(--accent);
+}
+#options {
+  position: fixed;
+  inset: 99px 16px auto auto;
+  margin: 0;
+  padding: 4px;
+  min-width: 176px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 22px rgb(0 0 0 / 17%);
+}
+#options button {
+  display: block;
+  width: 100%;
+  text-align: start;
+  font-size: 14px;
+  border-radius: 9px;
+  padding: 8px 12px;
+}
+#options button:hover {
+  background: var(--hover);
+}
+#options [aria-pressed="true"] {
+  font-weight: 700;
+}
+#settings-toggle {
   color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 .search::-webkit-search-cancel-button {
   cursor: pointer;
 }
 .chips {
   display: flex;
-  gap: 6px;
-  margin: 8px -12px -3px;
-  padding: 3px 12px;
+  gap: 8px;
+  margin: 9px -16px -3px;
+  padding: 3px 16px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -170,13 +232,13 @@ header {
 }
 .chip {
   flex: none;
-  height: 29px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--edge);
-  font-size: 12px;
-  line-height: 27px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 30px;
+  font-weight: 700;
   color: var(--fg);
   transition:
     background-color 0.12s ease,
@@ -209,9 +271,9 @@ header {
   top: 0;
   z-index: 2;
   padding: 10px 16px 8px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 16px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
   background: var(--bg);
   border-bottom: 1px solid var(--line);
@@ -221,7 +283,7 @@ header {
   gap: 12px;
   width: 100%;
   text-align: start;
-  padding: 14px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
   color: inherit;
   text-decoration: none;
@@ -239,7 +301,7 @@ header {
   background: var(--field);
   display: grid;
   place-items: center;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
   overflow: hidden;
 }
@@ -253,8 +315,9 @@ header {
   gap: 6px;
   margin: -2px 0 2px;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 .ctx svg {
@@ -263,14 +326,13 @@ header {
 }
 .meta {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: baseline;
   white-space: nowrap;
   min-width: 0;
-  font-size: 13px;
 }
 .name {
-  font-weight: 600;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
@@ -301,8 +363,8 @@ header {
   margin-top: 10px;
   padding: 10px 12px;
   border: 1px solid var(--edge);
-  border-radius: 14px;
-  font-size: 13px;
+  border-radius: 16px;
+  font-size: 14px;
   line-height: 18px;
 }
 .quote b {
@@ -323,16 +385,76 @@ header {
 .post {
   position: relative;
 }
-.info {
-  display: block;
+.media-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 13px;
   color: var(--muted);
-  font-size: 12px;
-  margin-top: 4px;
+}
+.media-label svg {
+  width: 16px;
+  height: 16px;
+}
+.media {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--edge);
+  border: 1px solid var(--edge);
+}
+.media:not(.n1) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.media:is(.n3, .n4) {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.n3 .cell:first-child {
+  grid-row: span 2;
+}
+.cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  min-width: 0;
+  background: var(--field);
+  color: var(--muted);
+}
+.cell img,
+.avatar img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+.cell img {
+  position: absolute;
+  inset: 0;
+}
+.play {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgb(15 20 25 / 60%);
+  color: #fff;
+}
+.play svg {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
 }
 .quick {
   position: absolute;
   right: 8px;
-  top: 10px;
+  top: 8px;
   display: flex;
   opacity: 0;
   pointer-events: none;
@@ -356,8 +478,7 @@ header {
   width: 16px;
   height: 16px;
 }
-.remove:hover,
-.danger {
+.remove:hover {
   color: var(--danger);
 }
 .note {
@@ -454,8 +575,7 @@ dialog button:not(.icon) {
   border-radius: 999px;
   margin-top: 12px;
 }
-dialog .primary,
-dialog .danger {
+dialog .primary {
   display: block;
   width: 100%;
 }
@@ -468,8 +588,7 @@ dialog .danger {
   gap: 8px;
   justify-content: flex-end;
 }
-.actions button:first-child:hover,
-.danger:hover {
+.actions button:first-child:hover {
   background: var(--hover);
 }
 .destructive {
@@ -483,28 +602,17 @@ dialog .danger {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-@media (max-width: 409px) {
-  .chips {
-    gap: 4px;
-  }
+@media (max-width: 425px) {
   .chip {
-    padding: 0 5px;
-  }
-  :lang(zh) .chip {
-    padding: 0 9px;
+    padding: 0 10px;
   }
 }
-@media (max-width: 348px) {
-  :lang(zh) .chip {
-    padding: 0 7px;
+@media (max-width: 379px) {
+  .chips {
+    gap: 6px;
   }
-  .card {
-    gap: 9px;
-    padding-inline: 12px;
-  }
-  .avatar {
-    width: 32px;
-    height: 32px;
+  .chip {
+    padding: 0 8px;
   }
 }
 @media (hover: none) {

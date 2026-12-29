@@ -52,6 +52,7 @@ function computeObserveFingerprint(browser) {
             suffix: marker.suffix ?? null,
           })),
           maxSnapshotBytes: browser.observe.maxSnapshotBytes ?? 32768,
+          ...(browser.observe.thumbnails && { thumbnails: browser.observe.thumbnails }),
         }
       : null,
   };

@@ -6,8 +6,14 @@
  */
 
 const messages = {
-  history: ["Recently viewed", "最近看过"],
-  search: ["Search posts or authors", "搜索帖子或作者"],
+  history: ["Recently seen", "最近看过"],
+  search: ["Search", "搜索"],
+  images: ["Images", "图片"],
+  videos: ["Videos", "视频"],
+  image: ["Image", "图片"],
+  video: ["Video", "视频"],
+  card: ["Link preview", "链接预览"],
+  options: ["Time filters and history settings", "时间筛选和阅读记录设置"],
   filters: ["Filter history", "筛选阅读记录"],
   all: ["All", "全部"],
   today: ["Today", "今天"],

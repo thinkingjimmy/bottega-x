@@ -10,6 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   buildClearAllTransactionSteps,
+  buildExpandBodyTransactionSteps,
+  PREVIEW_MIGRATION,
   buildInitMigrationSql,
   buildRecallQuery,
   REPOST_MIGRATION,
@@ -52,6 +54,7 @@ test("executes deferred-FK 4-step write, blocks stale post resurrection after re
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(buildInitMigrationSql("America/New_York"));
   db.exec(REPOST_MIGRATION.sql);
+  db.exec(PREVIEW_MIGRATION.sql);
 
   const post = {
     postId: "1900000000000000001",
@@ -164,10 +167,13 @@ test("adds repost context to an existing dataset without changing saved posts or
     INSERT INTO x_views (event_id, post_id, seen_at) VALUES ('first', '1', '2026-12-24');
   `);
   db.exec(REPOST_MIGRATION.sql);
+  db.exec(PREVIEW_MIGRATION.sql);
   const { sql, params } = buildRecallQuery({ search: "original" });
   const saved = db.prepare(sql).get(...params);
   assert.equal(saved.post_id, "1");
   assert.equal(saved.repost_context, null);
+  assert.equal(saved.avatar, null);
+  assert.equal(saved.media, null);
   assert.equal(db.prepare("SELECT post_id FROM x_views WHERE event_id = 'first'").get().post_id, "1");
   db.close();
 });
@@ -176,6 +182,7 @@ test("searches both authors, matches mixed CJK spacing, and pages quoted posts i
   const db = new DatabaseSync(":memory:");
   db.exec(buildInitMigrationSql("UTC"));
   db.exec(REPOST_MIGRATION.sql);
+  db.exec(PREVIEW_MIGRATION.sql);
   const now = "2026-12-27T02:00:00.000Z";
   for (const id of ["1", "2", "3"]) {
     const post = {
@@ -219,4 +226,47 @@ test("computes 23-hour spring-forward and 25-hour fall-back DST day bounds accur
   // Fall back in America/New_York: 2026-11-01 (25h)
   const fall = calendarDayUtcRange(Date.parse("2026-11-01T15:00:00.000Z"), "America/New_York", 0);
   assert.equal(Date.parse(fall.endUtc) - Date.parse(fall.startUtc), 25 * 3600 * 1000);
+});
+
+test("filters the complete dataset by media and keeps previews tied to the saved post", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(buildInitMigrationSql());
+  db.exec(REPOST_MIGRATION.sql);
+  db.exec(PREVIEW_MIGRATION.sql);
+  const seenAt = "2026-12-26T20:00:00Z";
+  const guard = { clearEpoch: 1, deleteEpoch: 1 };
+  const post = {
+    handle: "sky", authorName: "Sky", body: "Full text", url: "https://x.com/sky/status/1",
+    isPartial: 0, postedAt: seenAt, quoteHandle: null, quoteUrl: null, quoteBody: null,
+  };
+  const avatar = "data:image/webp;base64,AAAA";
+  const video = { kind: "video", dataUrl: "data:image/webp;base64,BBBB" };
+  const image = { kind: "image", dataUrl: "data:image/webp;base64,CCCC" };
+  for (const [id, media] of [["1", [{...image, kind: "card"}]], ["2", [image]], ["3", []]]) {
+    runSteps(db, buildWriteViewTransactionSteps({
+      ...guard, eventId: id, post: { ...post, postId: id, media }, seenAt,
+    }));
+  }
+  const late = { ...post, postId: "3", body: "Longer but incomplete…", isPartial: 1, avatar, media: [video, image] };
+  const update = buildExpandBodyTransactionSteps({ ...guard, post: late });
+  runSteps(db, update);
+  const get = (filter, search = "", offset = 0) => {
+    const { sql, params } = buildRecallQuery({ filter, search, limit: 1, offset });
+    return db.prepare(sql).get(...params);
+  };
+  const saved = get("videos", "@sky");
+  assert.equal(saved.post_id, "3");
+  assert.equal(saved.body, "Full text");
+  assert.equal(saved.view_count, 1);
+  assert.equal(saved.avatar, avatar);
+  assert.deepEqual(JSON.parse(saved.media), [video, image]);
+  assert.equal(get("images").post_id, "2");
+  assert.equal(get("images", "", 1).post_id, "3");
+  assert.equal(get("videos", "unknown"), undefined);
+  const count = buildRecallQuery({ filter: "images", search: "@sky", countOnly: true, limit: 1 });
+  assert.equal(db.prepare(count.sql).get(...count.params).total, 2);
+  db.exec("DELETE FROM x_history WHERE post_id = '3'");
+  runSteps(db, update);
+  assert.equal(db.prepare("SELECT * FROM x_previews WHERE post_id = '3'").get(), undefined);
+  db.close();
 });

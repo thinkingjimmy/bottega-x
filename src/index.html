@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 [INPUT]: Local Rewind controls and translated labels from the X App.
-[OUTPUT]: Searchable reading history with a separate retention dialog.
+[OUTPUT]: Rewind header, search, post filters, reading history and retention settings.
 [POS]: Sandboxed document inside Bottega's browser panel.
 [PROTOCOL]: Update this header when making changes.
 -->
@@ -39,6 +39,13 @@
           d="M4.5 3.88 8.93 8.02 7.57 9.48 5.5 7.55V16c0 1.1.9 2 2 2H13v2H7.5c-2.21 0-4-1.79-4-4V7.55L1.43 9.48.07 8.02 4.5 3.88ZM16.5 6H11V4h5.5c2.21 0 4 1.79 4 4v8.45l2.07-1.93 1.36 1.46-4.43 4.14-4.43-4.14 1.36-1.46 2.07 1.93V8c0-1.1-.9-2-2-2Z"
         />
       </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path d="M7 4.75v14.5L19 12Z" />
+      </symbol>
+      <symbol id="image" viewBox="0 0 24 24">
+        <path d="M3 4h18v16H3zm2 2v10l4-4 3 3 2-2 5 5V6z" fill-rule="evenodd"/>
+        <circle cx="15" cy="9" r="2"/>
+      </symbol>
       <symbol id="copy" viewBox="0 0 24 24">
         <g stroke="currentColor" stroke-width="1.8" fill="none">
           <rect x="8" y="8" width="13" height="13" rx="2" />
@@ -47,57 +54,44 @@
       </symbol>
     </svg>
     <header>
-      <div class="row">
-        <div class="field">
-          <input
-            id="search-input"
-            type="search"
-            class="search"
-            data-placeholder="search"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <svg class="lead" aria-hidden="true"><use href="#magnify"></use></svg>
-          <span class="count" id="count"></span>
-        </div>
-        <button class="icon" id="settings-toggle" data-hint="settings" aria-haspopup="dialog">
-          <svg
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          >
+      <div class="heading">
+        <h1 data-label="history"></h1>
+        <span class="count" id="count"></span>
+        <button class="icon" id="clear-history-btn" data-hint="clear" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#trash"></use></svg>
+        </button>
+      </div>
+      <div class="field">
+        <input
+          id="search-input"
+          type="search"
+          class="search"
+          data-placeholder="search"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <svg class="lead" aria-hidden="true"><use href="#magnify"></use></svg>
+        <button class="icon" id="options-toggle" data-hint="options" popovertarget="options">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round">
             <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
             <circle cx="9" cy="7" r="3" />
             <circle cx="15" cy="17" r="3" />
           </svg>
         </button>
+        <div id="options" popover>
+          <button data-filter="today" data-label="today" aria-pressed="false"></button>
+          <button data-filter="yesterday" data-label="yesterday" aria-pressed="false"></button>
+          <button data-filter="last2h" data-label="recent" data-hint="recentHint" aria-pressed="false"></button>
+          <button id="settings-toggle" data-label="settings" aria-haspopup="dialog"></button>
+        </div>
       </div>
       <nav class="chips" data-hint="filters">
         <button class="chip" data-filter="all" data-label="all" aria-pressed="true"></button>
-        <button class="chip" data-filter="today" data-label="today" aria-pressed="false"></button>
-        <button
-          class="chip"
-          data-filter="yesterday"
-          data-label="yesterday"
-          aria-pressed="false"
-        ></button>
-        <button
-          class="chip"
-          data-filter="last2h"
-          data-label="recent"
-          data-hint="recentHint"
-          aria-pressed="false"
-        ></button>
+        <button class="chip" data-filter="images" data-label="images" aria-pressed="false"></button>
+        <button class="chip" data-filter="videos" data-label="videos" aria-pressed="false"></button>
         <button class="chip" data-filter="quotes" data-label="quotes" aria-pressed="false"></button>
-        <button
-          class="chip"
-          data-filter="reposts"
-          data-label="reposts"
-          aria-pressed="false"
-        ></button>
+        <button class="chip" data-filter="reposts" data-label="reposts" aria-pressed="false"></button>
       </nav>
     </header>
     <main id="list-container" class="list" tabindex="0" aria-busy="true" data-hint="history"></main>
@@ -141,7 +135,6 @@
           hidden
         ></button>
       </form>
-      <button id="clear-history-btn" class="danger" data-label="clear"></button>
     </dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

@@ -65,6 +65,8 @@ test("parses classic article[data-testid=tweet] with nested quote, <br>, and emo
     handle: "alicedev",
     repostContext: "Alex reposted",
     authorName: "Alice Dev",
+    avatar: null,
+    media: [],
     body: "Line one\nLine two 🚀",
     quoteHandle: "bobdev",
     quoteBody: "Quoted text here",
@@ -188,4 +190,42 @@ test("enforces 50%/40% visibility threshold and 30s same-day vs midnight re-view
   // Leave and re-enter 15s later AFTER midnight EST (05:00:05 UTC = 00:00:05 EST Dec 27) -> new view!
   tracker.handleLeave("k1");
   assert.equal(tracker.handleCard("k1", post, Date.parse("2026-12-27T05:00:05.000Z")).action, "record");
+});
+
+test("keeps previews on their own post and fills late images without another view", () => {
+  const thumbnail = (kind, dataUrl) => ({ tag: "img", thumbnail: { kind, dataUrl } });
+  const avatar = "data:image/webp;base64,AAAA";
+  const poster = "data:image/webp;base64,BBBB";
+  const image = "data:image/webp;base64,CCCC";
+  const parse = (cover) => parseXCardEvent({
+    kind: "update",
+    snapshot: {
+      tag: "article", testId: "tweet", path: "/sky/status/42",
+      children: [
+        thumbnail("avatar", avatar),
+        { tag: "div", role: "link", children: [thumbnail("video", cover)] },
+        thumbnail("image", image),
+        thumbnail("image", image),
+        thumbnail("image", "https://other.example/tracker"),
+        thumbnail("image", "data:image/svg+xml;base64,AAAA"),
+        {
+          role: "link",
+          children: [
+            { testId: "User-Name", text: "River @river" },
+            thumbnail("image", "data:image/webp;base64,DDDD"),
+          ],
+        },
+      ],
+    },
+  });
+  const post = parse(poster);
+  assert.equal(post.avatar, avatar);
+  assert.deepEqual(post.media, [
+    { kind: "video", dataUrl: poster },
+    { kind: "image", dataUrl: image },
+  ]);
+  const tracker = createSessionViewTracker();
+  assert.equal(tracker.handleCard("k", parse(undefined), 0).action, "record");
+  assert.equal(tracker.handleCard("k", post, 1000).action, "expand");
+  assert.equal(tracker.handleCard("k", post, 2000).action, "ignore");
 });

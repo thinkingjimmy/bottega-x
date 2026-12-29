@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Bottega sanitized card snapshots (`AppBrowserObserveEvent`) for X `/home` cards.
- * [OUTPUT]: X Home posts, repost context, quotes, ad exclusion, visibility and view deduplication for both card layouts.
+ * [OUTPUT]: X posts, local previews, reposts, quotes and deduplicated views for both Home layouts.
  * [POS]: Sandbox-safe parser module bundled directly into the X App release archive (zero external dependencies).
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -263,6 +263,32 @@ function extractQuoteFields(quoteNode) {
   return { quoteHandle, quoteBody, quoteUrl };
 }
 
+export function isPreview(value) {
+  return (
+    typeof value === "string" &&
+    value.length <= 32768 &&
+    /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+  );
+}
+
+function previews(root, quoteNode) {
+  let avatar = null;
+  const media = [];
+  walk(root, (node) => {
+    const preview = node.thumbnail;
+    if (!preview) return;
+    const { kind, dataUrl } = preview;
+    if (dataUrl !== undefined && !isPreview(dataUrl)) return;
+    if (kind === "avatar") {
+      avatar ||= dataUrl || null;
+    } else if (media.length < 4 && ["image", "video", "card"].includes(kind)) {
+      if (dataUrl && media.some((item) => item.dataUrl === dataUrl)) return;
+      media.push({ kind, dataUrl: dataUrl || null });
+    }
+  }, (node) => node === quoteNode || node.testId === "quoteTweet");
+  return { avatar, media };
+}
+
 /**
  * Parse a Bottega observe event into a structured X post record, or null if skipped/invalid.
  * Fail-closed: if `structuralTruncated` is true, always drops the event to avoid misclassifying ads or quotes.
@@ -321,6 +347,7 @@ export function parseXCardEvent(event) {
     url: primaryStatus.url,
     handle: primaryStatus.handle,
     authorName: authorName || null,
+    ...previews(root, quoteNode),
     repostContext: truncateCodePoints(collectText(context), 256) || null,
     body: body || null,
     quoteHandle,
@@ -362,25 +389,24 @@ export function createSessionViewTracker(options = {}) {
       activeByItemKey.delete(itemKey);
     },
     handleCard(itemKey, post, nowMs) {
-      const existingActive = activeByItemKey.get(itemKey);
-      if (existingActive && existingActive.postId === post.postId) {
-        const bodyGrew =
-          (post.body?.length ?? 0) > (existingActive.bodyLength ?? 0) ||
-          (existingActive.isPartial === 1 && post.isPartial === 0);
-        if (bodyGrew) {
-          existingActive.bodyLength = post.body?.length ?? 0;
-          existingActive.isPartial = post.isPartial;
-          return { action: "expand", post };
-        }
+      const existing = activeByItemKey.get(itemKey);
+      const samePost = existing?.postId === post.postId;
+      const bodyLength = post.body?.length ?? 0;
+      const loaded = Number(Boolean(post.avatar)) + (post.media?.filter((item) => item.dataUrl).length ?? 0);
+      const slots = post.media?.length ?? 0;
+      if (samePost && bodyLength <= existing.bodyLength &&
+          !(existing.isPartial && !post.isPartial) &&
+          loaded <= existing.loaded && slots <= existing.slots) {
         return { action: "ignore" };
       }
-
-      // DOM node recycled for a different post or newly visible card
       activeByItemKey.set(itemKey, {
         postId: post.postId,
-        bodyLength: post.body?.length ?? 0,
-        isPartial: post.isPartial,
+        bodyLength: Math.max(bodyLength, samePost ? existing.bodyLength : 0),
+        isPartial: samePost ? existing.isPartial && post.isPartial : post.isPartial,
+        loaded: Math.max(loaded, samePost ? existing.loaded : 0),
+        slots: Math.max(slots, samePost ? existing.slots : 0),
       });
+      if (samePost) return { action: "expand", post };
 
       const dayKey = calendarDayKey(nowMs, timeZone);
       const previous = lastViewByPostId.get(post.postId);
@@ -389,7 +415,7 @@ export function createSessionViewTracker(options = {}) {
         previous.dayKey === dayKey &&
         nowMs - previous.atMs < mergeWindowMs
       ) {
-        return { action: "ignore" };
+        return { action: loaded || slots ? "expand" : "ignore", post };
       }
 
       lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });

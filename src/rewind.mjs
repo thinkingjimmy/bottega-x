@@ -1,9 +1,10 @@
 /**
  * [INPUT]: Saved post rows in view order, dataset time zone, and App actions.
- * [OUTPUT]: Rewind's grouped timeline, accessible post controls, and empty states.
+ * [OUTPUT]: Rewind's timeline, local avatars and media grids, accessible post controls, and empty states.
  * [POS]: Drawer adapted from yetone/rewind-for-x content.js (MIT, see LICENSE).
  * [PROTOCOL]: Update this header when making changes.
  */
+import { isPreview } from "./parser.mjs";
 import { calendarDayUtcRange } from "./schema.mjs";
 
 const SESSION_GAP = 10 * 60 * 1000;
@@ -63,6 +64,47 @@ export function timelineLabels(locale, timeZone, t, now) {
   return { posted, sessionLabel, startsSession };
 }
 
+function thumbnail(src, fallback) {
+  if (!isPreview(src)) return fallback;
+  const img = h("img", { src, loading: "lazy", alt: "" });
+  img.addEventListener("error", () => img.replaceWith(fallback), { once: true });
+  return img;
+}
+
+function mediaGrid(raw, t) {
+  if (!raw) return null;
+  let items;
+  try {
+    items = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(items)) return null;
+  const cells = items.slice(0, 4).filter((item) => ["video", "image", "card"].includes(item?.kind));
+  if (!cells.length) return null;
+  if (!cells.some(({ dataUrl }) => isPreview(dataUrl))) {
+    const kinds = new Set(cells.map((item) => item.kind));
+    return h(
+      "span",
+      { class: "media-label" },
+      icon(kinds.has("video") ? "play" : "image"),
+      [...kinds].map((kind) => t(kind)).join(" · "),
+    );
+  }
+  return h(
+    "span",
+    { class: "media n" + cells.length },
+    ...cells.map(({ kind, dataUrl }) =>
+      h(
+        "span",
+        { class: "cell", role: "img", "aria-label": t(kind) },
+        thumbnail(dataUrl, kind === "video" ? "" : icon("image")),
+        kind === "video" ? h("span", { class: "play" }, icon("play")) : null,
+      ),
+    ),
+  );
+}
+
 function card(post, labels, t, actions) {
   const name = post.author_name || post.handle;
   const posted = Date.parse(post.posted_at);
@@ -73,11 +115,11 @@ function card(post, labels, t, actions) {
     h(
       "button",
       { type: "button", class: "card" },
-      h("span", {
-        class: "avatar",
-        "aria-hidden": "true",
-        text: [...name][0]?.toUpperCase() || "",
-      }),
+      h(
+        "span",
+        { class: "avatar", "aria-hidden": "true" },
+        thumbnail(post.avatar, [...name][0]?.toUpperCase() || ""),
+      ),
       h(
         "span",
         { class: "body" },
@@ -106,25 +148,18 @@ function card(post, labels, t, actions) {
               post.quote_body ? h("span", { dir: "auto", text: post.quote_body }) : null,
             )
           : null,
-        post.is_partial || post.view_count > 1
-          ? h("span", {
-              class: "info",
-              text: [
-                post.is_partial ? t("partial") : null,
-                post.view_count > 1 ? t("views", { n: post.view_count }) : null,
-              ]
-                .filter(Boolean)
-                .join(" · "),
-            })
-          : null,
+        mediaGrid(post.media, t),
       ),
     ),
   );
   const button = row.querySelector(".card");
   const seen = Date.parse(post.matched_seen_at);
-  button.title = Number.isFinite(seen)
-    ? t("post") + " · " + t("seen", { time: labels.sessionLabel(seen) })
-    : t("post");
+  button.setAttribute("aria-description", [
+    t("post"),
+    Number.isFinite(seen) ? t("seen", { time: labels.sessionLabel(seen) }) : null,
+    post.is_partial ? t("partial") : null,
+    post.view_count > 1 ? t("views", { n: post.view_count }) : null,
+  ].filter(Boolean).join(" · "));
   button.addEventListener("click", () => actions.open(post, button));
   const controls = h("div", { class: "quick" });
   for (const [action, glyph] of [
