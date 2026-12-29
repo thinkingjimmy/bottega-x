@@ -7,7 +7,7 @@
   "entry": "index.html",
   "tables": ["x_history"],
   "sdk": "1",
-  "minClientVersion": "0.1.0",
+  "minClientVersion": "0.2.12",
   "schemaVersion": 1,
   "browser": {
     "origin": "https://x.com",

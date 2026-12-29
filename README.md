@@ -4,7 +4,9 @@ Browse X inside Bottega Desktop with searchable, local-first reading history.
 
 [![Install to Bottega](https://img.shields.io/badge/Install%20to-Bottega-111111?style=for-the-badge)](https://www.getbottega.app/apps/install/x-reader/)
 
-> **Install link**: `https://www.getbottega.app/apps/install/x-reader/` (or paste this link into Bottega Desktop under **Apps → Install from link**).
+X 1.2.0 requires Bottega Desktop 0.2.12 or later with support for image previews. On Bottega 0.2.11 or earlier, [install X 1.1.0](https://www.getbottega.app/apps/install/x-reader/?version=1.1.0) or keep your existing copy.
+
+You can also paste the install link into Bottega Desktop under **Apps → Install from link**.
 
 ## What it does
 
