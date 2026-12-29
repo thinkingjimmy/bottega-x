@@ -7,7 +7,7 @@
 const savedTable = (name) => `
   CREATE TABLE ${name} (
     account TEXT NOT NULL, post_id TEXT NOT NULL, url TEXT NOT NULL,
-    handle TEXT, body TEXT, saved_at TEXT, source TEXT NOT NULL,
+    handle TEXT, body TEXT, is_partial INTEGER NOT NULL DEFAULT 0, saved_at TEXT, source TEXT NOT NULL,
     PRIMARY KEY (account, post_id)
   );
   CREATE INDEX ${name}_by_time ON ${name}(account, saved_at DESC, post_id);`;
@@ -24,7 +24,7 @@ export const LIBRARY_MIGRATION = {
   sql: `
     CREATE TABLE x_opened (
       account TEXT NOT NULL, post_id TEXT NOT NULL, url TEXT NOT NULL,
-      handle TEXT, body TEXT, first_opened_at TEXT NOT NULL,
+      handle TEXT, body TEXT, is_partial INTEGER NOT NULL DEFAULT 0, first_opened_at TEXT NOT NULL,
       last_opened_at TEXT NOT NULL, open_count INTEGER NOT NULL,
       PRIMARY KEY (account, post_id)
     );
@@ -72,6 +72,16 @@ export function postFromPath(path) {
   return { id: match[2], handle: match[1] === "i" ? null : match[1], url: "https://x.com" + path };
 }
 
+// A truncated post can include a “Show more” label longer than the complete text.
+export function preferBody(candidate, current) {
+  return `(${candidate}.body IS NOT NULL AND (${current}.body IS NULL
+    OR ${candidate}.is_partial < ${current}.is_partial
+    OR (${candidate}.is_partial = ${current}.is_partial AND length(${candidate}.body) > length(${current}.body))))`;
+}
+
+const updateBody = `body=CASE WHEN ${preferBody("excluded", "saved")} THEN excluded.body ELSE body END,
+  is_partial=CASE WHEN ${preferBody("excluded", "saved")} THEN excluded.is_partial ELSE is_partial END`;
+
 export function openSteps({ account, path }, at, eventId, clearEpoch) {
   const { id, url, handle } = postFromPath(path);
   checkedKey(account, id);
@@ -83,13 +93,14 @@ export function openSteps({ account, path }, at, eventId, clearEpoch) {
       onZeroChanges: "stop",
     },
     {
-      sql: `INSERT INTO x_opened(account,post_id,url,handle,body,first_opened_at,last_opened_at,open_count)
-        VALUES(?,?,?,?,(SELECT body FROM x_history WHERE post_id=?),?,?,1)
+      sql: `INSERT INTO x_opened AS saved(account,post_id,url,handle,body,is_partial,first_opened_at,last_opened_at,open_count)
+        VALUES(?,?,?,?,(SELECT body FROM x_history WHERE post_id=?),
+          COALESCE((SELECT is_partial FROM x_history WHERE post_id=?),0),?,?,1)
         ON CONFLICT(account,post_id) DO UPDATE SET
-          handle=COALESCE(excluded.handle,handle),body=COALESCE(excluded.body,body),
+          handle=COALESCE(excluded.handle,handle),${updateBody},
           first_opened_at=min(first_opened_at,excluded.first_opened_at),
           last_opened_at=max(last_opened_at,excluded.last_opened_at),open_count=open_count+1`,
-      params: [account, id, url, handle, id, at, at],
+      params: [account, id, url, handle, id, id, at, at],
     },
   ];
 }
@@ -114,6 +125,7 @@ export function saveSteps({
   id,
   handle,
   body,
+  partial = false,
   at,
   source,
   saved = true,
@@ -148,13 +160,13 @@ export function saveSteps({
         ]
       : []),
     {
-      sql: `INSERT INTO ${table}(account,post_id,url,handle,body,saved_at,source)
-        SELECT ?,?,?,?,COALESCE(?,(SELECT body FROM x_history WHERE post_id=?)),?,?
+      sql: `INSERT INTO ${table} AS saved(account,post_id,url,handle,body,is_partial,saved_at,source)
+        SELECT ?,?,?,?,COALESCE(?,(SELECT body FROM x_history WHERE post_id=?)),
+          COALESCE(?,(SELECT is_partial FROM x_history WHERE post_id=?),0),?,?
         WHERE NOT EXISTS (SELECT 1 FROM x_removed WHERE account=? AND post_id=? AND collection=?)
         ON CONFLICT(account,post_id) DO UPDATE SET
           handle=COALESCE(handle,excluded.handle),
-          body=CASE WHEN length(excluded.body)>COALESCE(length(body),0)
-                    THEN excluded.body ELSE body END,
+          ${updateBody},
           saved_at=${archive ? "COALESCE(saved_at,excluded.saved_at)" : "excluded.saved_at"},
           source=${archive ? "source" : "excluded.source"}`,
       params: [
@@ -163,6 +175,8 @@ export function saveSteps({
         url,
         author,
         body || null,
+        id,
+        body ? Number(partial) : null,
         id,
         at || null,
         source,
@@ -216,10 +230,16 @@ export async function readArchive(files, selectedAccount) {
           ? new Date(time).toISOString()
           : null;
       const body = typeof item.fullText === "string" ? item.fullText.slice(0, 16000) : null;
+      const partial = Boolean(body && item.fullText.length > body.length);
+      const replace =
+        body &&
+        (!previous?.body ||
+          (partial === previous.partial ? body.length > previous.body.length : !partial));
       records.set(key, {
         collection: kind + "s",
         id,
-        body: (previous?.body?.length ?? 0) > (body?.length ?? 0) ? previous.body : body,
+        body: replace ? body : previous?.body,
+        partial: replace ? partial : previous?.partial,
         at: at || previous?.at,
         source: "archive",
       });
