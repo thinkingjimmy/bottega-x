@@ -241,7 +241,7 @@ test("filters the complete dataset by media and keeps previews tied to the saved
     isPartial: 0, postedAt: seenAt, quoteHandle: null, quoteUrl: null, quoteBody: null,
   };
   const avatar = "data:image/webp;base64,AAAA";
-  const video = { kind: "video", dataUrl: "data:image/webp;base64,BBBB" };
+  const video = { kind: "video", dataUrl: "data:image/webp;base64,BBBB", ref: "v".repeat(43) };
   const image = { kind: "image", dataUrl: "data:image/webp;base64,CCCC" };
   for (const [id, media] of [["1", [{...image, kind: "card"}]], ["2", [image]], ["3", []]]) {
     runSteps(db, buildWriteViewTransactionSteps({
@@ -249,23 +249,49 @@ test("filters the complete dataset by media and keeps previews tied to the saved
     }));
   }
   const late = { ...post, postId: "3", body: "Longer but incomplete…", isPartial: 1, avatar, media: [video, image] };
-  const update = buildExpandBodyTransactionSteps({ ...guard, post: late });
+  const update = buildExpandBodyTransactionSteps({ ...guard, post: { ...late, avatar: null } });
   runSteps(db, update);
   const get = (filter, search = "", offset = 0) => {
     const { sql, params } = buildRecallQuery({ filter, search, limit: 1, offset });
     return db.prepare(sql).get(...params);
   };
+  // An avatar can arrive while the poster only has a fallback.
+  runSteps(db, buildExpandBodyTransactionSteps({
+    ...guard, post: { ...late, media: [{ kind: video.kind, dataUrl: video.dataUrl }, image] },
+  }));
   const saved = get("videos", "@sky");
   assert.equal(saved.post_id, "3");
   assert.equal(saved.body, "Full text");
   assert.equal(saved.view_count, 1);
   assert.equal(saved.avatar, avatar);
-  assert.deepEqual(JSON.parse(saved.media), [video, image]);
+  assert.deepEqual(JSON.parse(saved.media), [
+    { kind: "video", dataUrl: video.dataUrl + "#" + video.ref },
+    image,
+  ]);
   assert.equal(get("images").post_id, "2");
   assert.equal(get("images", "", 1).post_id, "3");
   assert.equal(get("videos", "unknown"), undefined);
   const count = buildRecallQuery({ filter: "images", search: "@sky", countOnly: true, limit: 1 });
   assert.equal(db.prepare(count.sql).get(...count.params).total, 2);
+  // A scroll can leave only the second image in view while its sharp preview loads.
+  const first = { ...image, dataUrl: "data:image/webp;base64,DDDD", ref: "f".repeat(43) };
+  const second = { ...image, ref: "s".repeat(43) };
+  const placeholder = { kind: "image", dataUrl: null };
+  runSteps(db, buildExpandBodyTransactionSteps({
+    ...guard, post: { ...post, postId: "2", media: [placeholder, image] },
+  }));
+  assert.deepEqual(JSON.parse(get("images").media), [placeholder, image]);
+  for (const media of [[first, image], [image], [second]]) {
+    runSteps(db, buildExpandBodyTransactionSteps({
+      ...guard, post: { ...post, postId: "2", media, avatar },
+    }));
+  }
+  const grid = get("images");
+  assert.equal(grid.view_count, 1);
+  assert.equal(grid.avatar, avatar);
+  assert.deepEqual(JSON.parse(grid.media), [first, second].map(({ dataUrl, ref }) => ({
+    kind: "image", dataUrl: dataUrl + "#" + ref,
+  })));
   db.exec("DELETE FROM x_history WHERE post_id = '3'");
   runSteps(db, update);
   assert.equal(db.prepare("SELECT * FROM x_previews WHERE post_id = '3'").get(), undefined);

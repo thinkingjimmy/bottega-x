@@ -52,7 +52,8 @@
           { "prefix": "/amplify_video_thumb", "kind": "video" },
           { "prefix": "/tweet_video_thumb", "kind": "video" },
           { "prefix": "/card_img", "kind": "card" }
-        ]
+        ],
+        "cache": true
       }
     }
   }

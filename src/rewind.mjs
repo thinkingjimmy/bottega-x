@@ -4,7 +4,7 @@
  * [POS]: Drawer adapted from yetone/rewind-for-x content.js (MIT, see LICENSE).
  * [PROTOCOL]: Update this header when making changes.
  */
-import { isPreview } from "./parser.mjs";
+import { isPreview, isPreviewRef } from "./parser.mjs";
 import { calendarDayUtcRange } from "./schema.mjs";
 
 const SESSION_GAP = 10 * 60 * 1000;
@@ -64,14 +64,32 @@ export function timelineLabels(locale, timeZone, t, now) {
   return { posted, sessionLabel, startsSession };
 }
 
-function thumbnail(src, fallback) {
+function thumbnail(src, fallback, ref, readThumbnail) {
   if (!isPreview(src)) return fallback;
   const img = h("img", { src, loading: "lazy", alt: "" });
-  img.addEventListener("error", () => img.replaceWith(fallback), { once: true });
+  img.addEventListener("error", () => {
+    if (img.src !== src) img.src = src;
+    else img.replaceWith(fallback);
+  });
+  if (readThumbnail && isPreviewRef(ref)) {
+    // Native lazy loading keeps full-size reads out of the initial history query.
+    img.addEventListener("load", async () => {
+      if (!img.isConnected) return;
+      try {
+        const detail = await readThumbnail(ref);
+        if (img.isConnected && typeof detail === "string" &&
+            /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(detail)) {
+          img.src = detail;
+        }
+      } catch {
+        // Keep the inline preview when the local cache is unavailable.
+      }
+    }, { once: true });
+  }
   return img;
 }
 
-function mediaGrid(raw, t) {
+function mediaGrid(raw, t, readThumbnail) {
   if (!raw) return null;
   let items;
   try {
@@ -80,7 +98,12 @@ function mediaGrid(raw, t) {
     return null;
   }
   if (!Array.isArray(items)) return null;
-  const cells = items.slice(0, 4).filter((item) => ["video", "image", "card"].includes(item?.kind));
+  const cells = items.slice(0, 4)
+    .filter((item) => ["video", "image", "card"].includes(item?.kind))
+    .map(({ kind, dataUrl }) => {
+      const [src, ref] = typeof dataUrl === "string" ? dataUrl.split("#") : [];
+      return { kind, dataUrl: src, ref };
+    });
   if (!cells.length) return null;
   if (!cells.some(({ dataUrl }) => isPreview(dataUrl))) {
     const kinds = new Set(cells.map((item) => item.kind));
@@ -94,11 +117,11 @@ function mediaGrid(raw, t) {
   return h(
     "span",
     { class: "media n" + cells.length },
-    ...cells.map(({ kind, dataUrl }) =>
+    ...cells.map(({ kind, dataUrl, ref }) =>
       h(
         "span",
         { class: "cell", role: "img", "aria-label": t(kind) },
-        thumbnail(dataUrl, kind === "video" ? "" : icon("image")),
+        thumbnail(dataUrl, kind === "video" ? "" : icon("image"), ref, readThumbnail),
         kind === "video" ? h("span", { class: "play" }, icon("play")) : null,
       ),
     ),
@@ -148,7 +171,7 @@ function card(post, labels, t, actions) {
               post.quote_body ? h("span", { dir: "auto", text: post.quote_body }) : null,
             )
           : null,
-        mediaGrid(post.media, t),
+        mediaGrid(post.media, t, actions.readThumbnail),
         actions.collection === "opened"
           ? h("span", { class: "opens", text: t("openings", { n: post.view_count }) })
           : null,

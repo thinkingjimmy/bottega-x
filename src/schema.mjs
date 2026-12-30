@@ -142,19 +142,42 @@ END;
 
 function previewSteps(post) {
   const rows = [];
-  if (post.avatar) rows.push([post.postId, 0, "avatar", post.avatar]);
-  post.media?.forEach(({ kind, dataUrl }, index) => rows.push([post.postId, index + 1, kind, dataUrl]));
+  if (post.avatar) rows.push([0, "avatar", post.avatar, null]);
+  post.media?.forEach(({ kind, dataUrl, ref }, index) => {
+    rows.push([index + 1, kind, dataUrl, ref ?? null]);
+  });
   if (!rows.length) return [];
+  // Scrolling can leave just the last image visible. A shorter grid may upgrade a
+  // matching fallback, but only a full grid knows the order of the saved images.
   return [{
     sql: `
+      WITH incoming (slot, kind, preview, ref) AS (VALUES ${rows.map(() => "(?, ?, ?, ?)").join(", ")}),
+      saved AS MATERIALIZED (SELECT slot, kind, data_url FROM x_previews WHERE post_id = ?),
+      positioned AS (
+        SELECT CASE
+          WHEN slot = 0 OR NOT EXISTS (SELECT 1 FROM saved WHERE slot > ?) THEN slot
+          WHEN ref IS NOT NULL THEN (
+            SELECT s.slot FROM saved s WHERE s.kind = i.kind AND s.data_url = i.preview
+          )
+        END AS target, kind, preview, ref
+        FROM incoming i
+      )
       INSERT INTO x_previews (post_id, slot, kind, data_url)
-      VALUES ${rows.map(() => "(?, ?, ?, ?)").join(", ")}
+      SELECT ?, target, kind, preview || coalesce('#' || ref, '') FROM positioned
+      WHERE target IS NOT NULL
       ON CONFLICT(post_id, slot) DO UPDATE SET
         kind = excluded.kind,
         data_url = excluded.data_url
-      WHERE excluded.data_url IS NOT NULL OR kind <> excluded.kind
+      WHERE kind <> excluded.kind OR (
+        excluded.data_url IS NOT NULL
+        AND instr(coalesce(data_url, ''), excluded.data_url || '#') <> 1
+      ) OR EXISTS (
+        SELECT 1 FROM positioned p
+        WHERE p.target <> excluded.slot AND p.kind = x_previews.kind
+          AND (p.preview = x_previews.data_url OR instr(x_previews.data_url, p.preview || '#') = 1)
+      )
     `,
-    params: rows.flat(),
+    params: [...rows.flat(), post.postId, post.media?.length ?? 0, post.postId],
   }];
 }
 

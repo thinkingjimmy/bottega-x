@@ -157,6 +157,7 @@ const actions = {
     return collection;
   },
   copy,
+  readThumbnail: (ref) => bottega.browser.readThumbnail?.(ref),
   remove: confirmRemoval,
   open(post, button) {
     button.focus({ preventScroll: true });

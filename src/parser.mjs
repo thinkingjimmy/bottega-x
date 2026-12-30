@@ -271,6 +271,10 @@ export function isPreview(value) {
   );
 }
 
+export function isPreviewRef(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 function previews(root, quoteNode) {
   let avatar = null;
   const media = [];
@@ -282,8 +286,9 @@ function previews(root, quoteNode) {
     if (kind === "avatar") {
       avatar ||= dataUrl || null;
     } else if (media.length < 4 && ["image", "video", "card"].includes(kind)) {
-      if (dataUrl && media.some((item) => item.dataUrl === dataUrl)) return;
-      media.push({ kind, dataUrl: dataUrl || null });
+      const ref = dataUrl && isPreviewRef(preview.ref) ? preview.ref : null;
+      if (dataUrl && media.some((item) => ref ? item.ref === ref : item.dataUrl === dataUrl)) return;
+      media.push({ kind, dataUrl: dataUrl || null, ...(ref && { ref }) });
     }
   }, (node) => node === quoteNode || node.testId === "quoteTweet");
   return { avatar, media };
@@ -392,19 +397,20 @@ export function createSessionViewTracker(options = {}) {
       const existing = activeByItemKey.get(itemKey);
       const samePost = existing?.postId === post.postId;
       const bodyLength = post.body?.length ?? 0;
-      const loaded = Number(Boolean(post.avatar)) + (post.media?.filter((item) => item.dataUrl).length ?? 0);
-      const slots = post.media?.length ?? 0;
+      // Images can change slots as a grid loads. Only compare the previews still present.
+      const previews = [post.avatar, ...(post.media ?? []).flatMap(
+        ({ kind, dataUrl, ref }) => [kind, ref ?? dataUrl],
+      )];
       if (samePost && bodyLength <= existing.bodyLength &&
           !(existing.isPartial && !post.isPartial) &&
-          loaded <= existing.loaded && slots <= existing.slots) {
+          previews.every((value, index) => !value || value === existing.previews[index])) {
         return { action: "ignore" };
       }
       activeByItemKey.set(itemKey, {
         postId: post.postId,
         bodyLength: Math.max(bodyLength, samePost ? existing.bodyLength : 0),
         isPartial: samePost ? existing.isPartial && post.isPartial : post.isPartial,
-        loaded: Math.max(loaded, samePost ? existing.loaded : 0),
-        slots: Math.max(slots, samePost ? existing.slots : 0),
+        previews,
       });
       if (samePost) return { action: "expand", post };
 
@@ -415,7 +421,7 @@ export function createSessionViewTracker(options = {}) {
         previous.dayKey === dayKey &&
         nowMs - previous.atMs < mergeWindowMs
       ) {
-        return { action: loaded || slots ? "expand" : "ignore", post };
+        return { action: previews.some(Boolean) ? "expand" : "ignore", post };
       }
 
       lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });
