@@ -143,7 +143,10 @@ END;
 function previewSteps(post) {
   const rows = [];
   if (post.avatar) rows.push([post.postId, 0, "avatar", post.avatar]);
-  post.media?.forEach(({ kind, dataUrl }, index) => rows.push([post.postId, index + 1, kind, dataUrl]));
+  // A fragment keeps the local reference and its fallback in the same private, cascading row.
+  post.media?.forEach(({ kind, dataUrl, ref }, index) => {
+    rows.push([post.postId, index + 1, kind, ref && dataUrl ? dataUrl + "#" + ref : dataUrl]);
+  });
   if (!rows.length) return [];
   return [{
     sql: `

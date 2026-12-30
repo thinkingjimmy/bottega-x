@@ -241,7 +241,7 @@ test("filters the complete dataset by media and keeps previews tied to the saved
     isPartial: 0, postedAt: seenAt, quoteHandle: null, quoteUrl: null, quoteBody: null,
   };
   const avatar = "data:image/webp;base64,AAAA";
-  const video = { kind: "video", dataUrl: "data:image/webp;base64,BBBB" };
+  const video = { kind: "video", dataUrl: "data:image/webp;base64,BBBB", ref: "v".repeat(43) };
   const image = { kind: "image", dataUrl: "data:image/webp;base64,CCCC" };
   for (const [id, media] of [["1", [{...image, kind: "card"}]], ["2", [image]], ["3", []]]) {
     runSteps(db, buildWriteViewTransactionSteps({
@@ -260,7 +260,10 @@ test("filters the complete dataset by media and keeps previews tied to the saved
   assert.equal(saved.body, "Full text");
   assert.equal(saved.view_count, 1);
   assert.equal(saved.avatar, avatar);
-  assert.deepEqual(JSON.parse(saved.media), [video, image]);
+  assert.deepEqual(JSON.parse(saved.media), [
+    { kind: "video", dataUrl: video.dataUrl + "#" + video.ref },
+    image,
+  ]);
   assert.equal(get("images").post_id, "2");
   assert.equal(get("images", "", 1).post_id, "3");
   assert.equal(get("videos", "unknown"), undefined);

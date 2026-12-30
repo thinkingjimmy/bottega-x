@@ -266,9 +266,13 @@ function extractQuoteFields(quoteNode) {
 export function isPreview(value) {
   return (
     typeof value === "string" &&
-    value.length <= 65_536 &&
+    value.length <= 32768 &&
     /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
   );
+}
+
+export function isPreviewRef(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
 function previews(root, quoteNode) {
@@ -282,8 +286,9 @@ function previews(root, quoteNode) {
     if (kind === "avatar") {
       avatar ||= dataUrl || null;
     } else if (media.length < 4 && ["image", "video", "card"].includes(kind)) {
-      if (dataUrl && media.some((item) => item.dataUrl === dataUrl)) return;
-      media.push({ kind, dataUrl: dataUrl || null });
+      const ref = dataUrl && isPreviewRef(preview.ref) ? preview.ref : null;
+      if (dataUrl && media.some((item) => ref ? item.ref === ref : item.dataUrl === dataUrl)) return;
+      media.push({ kind, dataUrl: dataUrl || null, ...(ref && { ref }) });
     }
   }, (node) => node === quoteNode || node.testId === "quoteTweet");
   return { avatar, media };
@@ -396,14 +401,14 @@ export function createSessionViewTracker(options = {}) {
       // Track each slot separately without retaining image data in the view tracker.
       const previews = samePost ? existing.previews : new Map();
       let changed = false;
-      function remember(slot, dataUrl) {
-        const bytes = dataUrl?.length ?? 0;
-        if (bytes <= (previews.get(slot) ?? -1)) return;
-        previews.set(slot, bytes);
+      function remember(slot, dataUrl, ref) {
+        const quality = ref ? Infinity : dataUrl?.length ?? 0;
+        if (quality <= (previews.get(slot) ?? -1)) return;
+        previews.set(slot, quality);
         changed = true;
       }
       if (post.avatar) remember("avatar", post.avatar);
-      post.media?.forEach(({ kind, dataUrl }, index) => remember(kind + index, dataUrl));
+      post.media?.forEach(({ kind, dataUrl, ref }, index) => remember(kind + index, dataUrl, ref));
       if (samePost && bodyLength <= existing.bodyLength &&
           !(existing.isPartial && !post.isPartial) && !changed) {
         return { action: "ignore" };

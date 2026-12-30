@@ -231,19 +231,23 @@ test("keeps previews on their own post and fills late images without another vie
 });
 
 test("keeps a detailed cover and saves a late avatar even if the cover has since left the card", () => {
-  const parse = (kind, dataUrl) => parseXCardEvent({
+  const parse = (kind, dataUrl, ref) => parseXCardEvent({
     kind: "update",
     snapshot: {
       tag: "article", testId: "tweet", path: "/sky/status/42",
-      children: [{ tag: "img", thumbnail: { kind, dataUrl } }],
+      children: [{ tag: "img", thumbnail: { kind, dataUrl, ref } }],
     },
   });
-  const cover = "data:image/webp;base64," + "A".repeat(48_000);
+  const cover = "data:image/webp;base64," + "A".repeat(12_000);
+  const ref = "x".repeat(43);
+  assert.equal(parse("video", cover, ref).media[0].ref, ref);
+  assert.equal(parse("video", cover, "https://other.example/").media[0].ref, undefined);
   assert.equal(parse("video", cover).media[0]?.dataUrl?.length, cover.length);
   assert.equal(parse("video", cover + "A".repeat(24_000)).media.length, 0);
   const avatar = parse("avatar", "data:image/webp;base64,AAAA");
   const tracker = createSessionViewTracker();
   assert.equal(tracker.handleCard("k", parse("video", cover), 0).action, "record");
+  assert.equal(tracker.handleCard("k", parse("video", cover, ref), 1).action, "expand");
   assert.equal(tracker.handleCard("k", avatar, 1).action, "expand");
   assert.equal(tracker.handleCard("k", avatar, 2).action, "ignore");
 });
