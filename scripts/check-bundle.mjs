@@ -54,7 +54,7 @@ const html = read(manifest.entry);
 for (const [, href] of html.matchAll(/<link\b[^>]*\shref\s*=\s*["']([^"']+)["']/gi)) {
   read(href.replace(/^\.\//, ""));
 }
-const entries = html.match(/<script\b[^>]*\ssrc\s*=[^>]*>/gi) ?? [];
+const entries = html.match(/<script(?=[\s/>])[^>]*>/gi) ?? [];
 assert.equal(entries.length, 1, "Expected exactly one App entry script");
 const [entry] = entries;
 assert.match(entry, /\stype\s*=\s*["']module["']/i, "The App entry must be a module script");
