@@ -43,6 +43,10 @@ Closing the import dialog stops further batches. A batch already in progress can
 
 ## Development & release
 
+Run `npm run check` with Node.js 22.16 or later and `unzip`. CI runs the same command on pull requests, pushes to `main`, and manual runs. It runs the tests, builds the ZIP, checks the checksum and recording scope, and links the packaged modules without opening X. Only a version tag triggers publication.
+
+To run the tests or package the App separately, use the following commands.
+
 ```bash
 npm test
 npm run pack:release
