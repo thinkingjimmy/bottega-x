@@ -249,12 +249,16 @@ test("filters the complete dataset by media and keeps previews tied to the saved
     }));
   }
   const late = { ...post, postId: "3", body: "Longer but incomplete…", isPartial: 1, avatar, media: [video, image] };
-  const update = buildExpandBodyTransactionSteps({ ...guard, post: late });
+  const update = buildExpandBodyTransactionSteps({ ...guard, post: { ...late, avatar: null } });
   runSteps(db, update);
   const get = (filter, search = "", offset = 0) => {
     const { sql, params } = buildRecallQuery({ filter, search, limit: 1, offset });
     return db.prepare(sql).get(...params);
   };
+  // An avatar can arrive while the poster only has a fallback.
+  runSteps(db, buildExpandBodyTransactionSteps({
+    ...guard, post: { ...late, media: [{ kind: video.kind, dataUrl: video.dataUrl }, image] },
+  }));
   const saved = get("videos", "@sky");
   assert.equal(saved.post_id, "3");
   assert.equal(saved.body, "Full text");

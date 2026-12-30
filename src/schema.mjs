@@ -155,7 +155,10 @@ function previewSteps(post) {
       ON CONFLICT(post_id, slot) DO UPDATE SET
         kind = excluded.kind,
         data_url = excluded.data_url
-      WHERE excluded.data_url IS NOT NULL OR kind <> excluded.kind
+      WHERE kind <> excluded.kind OR (
+        excluded.data_url IS NOT NULL
+        AND instr(coalesce(data_url, ''), excluded.data_url || '#') <> 1
+      )
     `,
     params: rows.flat(),
   }];

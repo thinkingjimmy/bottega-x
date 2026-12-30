@@ -250,4 +250,12 @@ test("keeps a detailed cover and saves a late avatar even if the cover has since
   assert.equal(tracker.handleCard("k", parse("video", cover, ref), 1).action, "expand");
   assert.equal(tracker.handleCard("k", avatar, 1).action, "expand");
   assert.equal(tracker.handleCard("k", avatar, 2).action, "ignore");
+
+  const a = { kind: "image", dataUrl: "data:image/webp;base64,AAAA", ref };
+  const b = { kind: "image", dataUrl: "data:image/webp;base64,BBBB", ref: "b".repeat(43) };
+  const update = (media) => tracker.handleCard("grid", { ...avatar, postId: "77", media }, 3).action;
+  assert.equal(update([a]), "record");
+  assert.equal(update([{ kind: "image", dataUrl: null }, a]), "expand");
+  assert.equal(update([b, a]), "expand");
+  assert.equal(update([b, a]), "ignore");
 });

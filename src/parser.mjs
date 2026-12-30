@@ -397,20 +397,13 @@ export function createSessionViewTracker(options = {}) {
       const existing = activeByItemKey.get(itemKey);
       const samePost = existing?.postId === post.postId;
       const bodyLength = post.body?.length ?? 0;
-      // A poster can disappear as playback starts, just as the avatar finishes loading.
-      // Track each slot separately without retaining image data in the view tracker.
-      const previews = samePost ? existing.previews : new Map();
-      let changed = false;
-      function remember(slot, dataUrl, ref) {
-        const quality = ref ? Infinity : dataUrl?.length ?? 0;
-        if (quality <= (previews.get(slot) ?? -1)) return;
-        previews.set(slot, quality);
-        changed = true;
-      }
-      if (post.avatar) remember("avatar", post.avatar);
-      post.media?.forEach(({ kind, dataUrl, ref }, index) => remember(kind + index, dataUrl, ref));
+      // Images can change slots as a grid loads. Only compare the previews still present.
+      const previews = [post.avatar, ...(post.media ?? []).flatMap(
+        ({ kind, dataUrl, ref }) => [kind, ref ?? dataUrl],
+      )];
       if (samePost && bodyLength <= existing.bodyLength &&
-          !(existing.isPartial && !post.isPartial) && !changed) {
+          !(existing.isPartial && !post.isPartial) &&
+          previews.every((value, index) => !value || value === existing.previews[index])) {
         return { action: "ignore" };
       }
       activeByItemKey.set(itemKey, {
@@ -428,7 +421,7 @@ export function createSessionViewTracker(options = {}) {
         previous.dayKey === dayKey &&
         nowMs - previous.atMs < mergeWindowMs
       ) {
-        return { action: previews.size ? "expand" : "ignore", post };
+        return { action: previews.some(Boolean) ? "expand" : "ignore", post };
       }
 
       lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });
