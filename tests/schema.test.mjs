@@ -273,6 +273,25 @@ test("filters the complete dataset by media and keeps previews tied to the saved
   assert.equal(get("videos", "unknown"), undefined);
   const count = buildRecallQuery({ filter: "images", search: "@sky", countOnly: true, limit: 1 });
   assert.equal(db.prepare(count.sql).get(...count.params).total, 2);
+  // A scroll can leave only the second image in view while its sharp preview loads.
+  const first = { ...image, dataUrl: "data:image/webp;base64,DDDD", ref: "f".repeat(43) };
+  const second = { ...image, ref: "s".repeat(43) };
+  const placeholder = { kind: "image", dataUrl: null };
+  runSteps(db, buildExpandBodyTransactionSteps({
+    ...guard, post: { ...post, postId: "2", media: [placeholder, image] },
+  }));
+  assert.deepEqual(JSON.parse(get("images").media), [placeholder, image]);
+  for (const media of [[first, image], [image], [second]]) {
+    runSteps(db, buildExpandBodyTransactionSteps({
+      ...guard, post: { ...post, postId: "2", media, avatar },
+    }));
+  }
+  const grid = get("images");
+  assert.equal(grid.view_count, 1);
+  assert.equal(grid.avatar, avatar);
+  assert.deepEqual(JSON.parse(grid.media), [first, second].map(({ dataUrl, ref }) => ({
+    kind: "image", dataUrl: dataUrl + "#" + ref,
+  })));
   db.exec("DELETE FROM x_history WHERE post_id = '3'");
   runSteps(db, update);
   assert.equal(db.prepare("SELECT * FROM x_previews WHERE post_id = '3'").get(), undefined);
