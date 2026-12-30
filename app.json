@@ -42,7 +42,7 @@
         "bookmark": "[data-testid=\"bookmark\"]",
         "unbookmark": "[data-testid=\"removeBookmark\"]"
       },
-      "maxSnapshotBytes": 32768,
+      "maxSnapshotBytes": 98304,
       "thumbnails": {
         "origin": "https://pbs.twimg.com",
         "paths": [

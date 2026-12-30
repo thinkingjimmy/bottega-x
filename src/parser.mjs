@@ -266,7 +266,7 @@ function extractQuoteFields(quoteNode) {
 export function isPreview(value) {
   return (
     typeof value === "string" &&
-    value.length <= 32768 &&
+    value.length <= 65_536 &&
     /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
   );
 }
@@ -392,19 +392,27 @@ export function createSessionViewTracker(options = {}) {
       const existing = activeByItemKey.get(itemKey);
       const samePost = existing?.postId === post.postId;
       const bodyLength = post.body?.length ?? 0;
-      const loaded = Number(Boolean(post.avatar)) + (post.media?.filter((item) => item.dataUrl).length ?? 0);
-      const slots = post.media?.length ?? 0;
+      // A poster can disappear as playback starts, just as the avatar finishes loading.
+      // Track each slot separately without retaining image data in the view tracker.
+      const previews = samePost ? existing.previews : new Map();
+      let changed = false;
+      function remember(slot, dataUrl) {
+        const bytes = dataUrl?.length ?? 0;
+        if (bytes <= (previews.get(slot) ?? -1)) return;
+        previews.set(slot, bytes);
+        changed = true;
+      }
+      if (post.avatar) remember("avatar", post.avatar);
+      post.media?.forEach(({ kind, dataUrl }, index) => remember(kind + index, dataUrl));
       if (samePost && bodyLength <= existing.bodyLength &&
-          !(existing.isPartial && !post.isPartial) &&
-          loaded <= existing.loaded && slots <= existing.slots) {
+          !(existing.isPartial && !post.isPartial) && !changed) {
         return { action: "ignore" };
       }
       activeByItemKey.set(itemKey, {
         postId: post.postId,
         bodyLength: Math.max(bodyLength, samePost ? existing.bodyLength : 0),
         isPartial: samePost ? existing.isPartial && post.isPartial : post.isPartial,
-        loaded: Math.max(loaded, samePost ? existing.loaded : 0),
-        slots: Math.max(slots, samePost ? existing.slots : 0),
+        previews,
       });
       if (samePost) return { action: "expand", post };
 
@@ -415,7 +423,7 @@ export function createSessionViewTracker(options = {}) {
         previous.dayKey === dayKey &&
         nowMs - previous.atMs < mergeWindowMs
       ) {
-        return { action: loaded || slots ? "expand" : "ignore", post };
+        return { action: previews.size ? "expand" : "ignore", post };
       }
 
       lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });
