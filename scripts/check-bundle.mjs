@@ -54,9 +54,12 @@ const html = read(manifest.entry);
 for (const [, href] of html.matchAll(/<link\b[^>]*\shref\s*=\s*["']([^"']+)["']/gi)) {
   read(href.replace(/^\.\//, ""));
 }
-const entry = html.match(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)["'][^>]*>/i);
-assert.ok(entry, "Missing App script in the HTML entry point");
-assert.match(entry[0], /\stype\s*=\s*["']module["']/i, "The App entry must be a module script");
-await link(entry[1]).link(link);
+const entries = html.match(/<script\b[^>]*\ssrc\s*=[^>]*>/gi) ?? [];
+assert.equal(entries.length, 1, "Expected exactly one App entry script");
+const [entry] = entries;
+assert.match(entry, /\stype\s*=\s*["']module["']/i, "The App entry must be a module script");
+const src = entry.match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1];
+assert.ok(src, "Missing App script path");
+await link(src).link(link);
 assert.deepEqual(files, [...used].sort(), "Unexpected files in the release ZIP");
 console.log(`Verified ${metadata.assetName} and linked ${modules.size} modules.`);
