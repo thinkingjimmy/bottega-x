@@ -264,7 +264,8 @@ export function buildWriteViewTransactionSteps({
             ELSE excluded.is_partial
           END,
           quote_handle = COALESCE(excluded.quote_handle, x_history.quote_handle),
-          quote_body = COALESCE(excluded.quote_body, x_history.quote_body),
+          quote_body = CASE WHEN length(excluded.quote_body) > COALESCE(length(x_history.quote_body), 0)
+            THEN excluded.quote_body ELSE x_history.quote_body END,
           quote_url = COALESCE(excluded.quote_url, x_history.quote_url),
           repost_context = COALESCE(excluded.repost_context, x_history.repost_context),
           posted_at = COALESCE(x_history.posted_at, excluded.posted_at),
@@ -322,7 +323,7 @@ export function classifyWriteStopReason(step0Row, reqClearEpoch, reqDeleteEpoch,
   return "skipped";
 }
 
-/** Fill in late text or media without counting another view or reviving a deleted post. */
+/** Fill in late text, attribution or media without counting a view or reviving a deleted post. */
 export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch }) {
   return [
     {
@@ -336,8 +337,13 @@ export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch 
               ) THEN incoming.text ELSE body END,
             is_partial = CASE
               WHEN incoming.text IS NOT NULL AND (body IS NULL OR incoming.partial = 0)
-              THEN incoming.partial ELSE is_partial END
-        FROM (SELECT ? AS text, ? AS partial) AS incoming
+              THEN incoming.partial ELSE is_partial END,
+            quote_handle = COALESCE(incoming.author, quote_handle),
+            quote_body = CASE WHEN length(incoming.quote) > COALESCE(length(quote_body), 0)
+              THEN incoming.quote ELSE quote_body END,
+            quote_url = COALESCE(incoming.link, quote_url),
+            repost_context = COALESCE(incoming.context, repost_context)
+        FROM (SELECT ? AS text, ? AS partial, ? AS author, ? AS quote, ? AS link, ? AS context) AS incoming
         WHERE post_id = ?
           AND EXISTS (
             SELECT 1 FROM x_history_state
@@ -354,6 +360,10 @@ export function buildExpandBodyTransactionSteps({ post, clearEpoch, deleteEpoch 
       params: [
         post.body,
         post.isPartial,
+        post.quoteHandle ?? null,
+        post.quoteBody ?? null,
+        post.quoteUrl ?? null,
+        post.repostContext ?? null,
         post.postId,
         clearEpoch,
         deleteEpoch,

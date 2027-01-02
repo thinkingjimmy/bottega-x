@@ -129,6 +129,98 @@ test("parses modern div[role=article][data-href] with nodeMarkers and skips prom
   assert.equal(promoted, null);
 });
 
+test("keeps a nested post's author, text and cover separate, including late quotes and reposts", () => {
+  const header = { tags: ["author"], text: "Sky @sky" };
+  const body = { tags: ["text"], text: "A comment" };
+  const source = [
+    { tags: ["author"], text: "River @river" },
+    { tag: "a", path: "/river/status/12", children: [{ tag: "time", dateTime: "2026-12-20" }] },
+    { tags: ["text"], text: "The original" },
+    { tag: "img", thumbnail: { kind: "video", dataUrl: "data:image/webp;base64,AAAA" } },
+  ];
+  const read = (...extra) => parseXCardEvent({
+    kind: "update",
+    snapshot: { tag: "div", role: "article", path: "/sky/status/13", children: [header, body, ...extra] },
+  });
+  for (const wrapper of [{ role: "article" }, { tag: "div" }]) {
+    const parsed = read({ ...wrapper, children: source });
+    assert.equal(parsed.postId, "13");
+    assert.equal(parsed.body, "A comment");
+    assert.equal(parsed.quoteHandle, "river");
+    assert.equal(parsed.quoteBody, "The original");
+    assert.equal(parsed.quoteUrl, "https://x.com/river/status/12");
+    assert.deepEqual(parsed.media, []);
+    assert.equal(parsed.repostContext, null);
+  }
+  const outerImage = { kind: "image", dataUrl: "data:image/webp;base64,BBBB" };
+  const image = { tag: "img", thumbnail: outerImage };
+  const nested = { children: source };
+  for (const children of [[image, nested], [nested, image]]) {
+    const mixed = read({ children });
+    assert.deepEqual(mixed.media, [outerImage]);
+    assert.equal(mixed.quoteBody, "The original");
+  }
+  const plain = read({ role: "link", children: [
+    { tag: "span", text: "River @river" },
+    { testId: "tweetText", text: "A reply to @sky" },
+  ] });
+  assert.equal(plain.quoteHandle, "river");
+  assert.equal(plain.quoteBody, "A reply to @sky");
+  const linkedComment = read({ role: "link", children: [
+    { testId: "tweetText", text: "A reply to @sky" },
+  ] });
+  assert.equal(linkedComment.quoteHandle, null);
+  const tracker = createSessionViewTracker();
+  const loading = read({ children: [source[0], source[1], source[3]] });
+  assert.equal(loading.postId, "13");
+  assert.equal(loading.quoteHandle, "river");
+  assert.equal(loading.quoteBody, null);
+  assert.deepEqual(loading.media, []);
+  const hydration = createSessionViewTracker();
+  assert.equal(hydration.handleCard("early", loading, 0).action, "record");
+  assert.equal(hydration.handleCard("early", read({ children: source }), 1).action, "expand");
+  const imageOnly = (quote) => parseXCardEvent({
+    kind: "update",
+    snapshot: { tag: "div", role: "article", path: "/sky/status/13", children: [
+      header, image, { children: quote },
+    ] },
+  });
+  const beforeText = imageOnly(source.slice(0, 2));
+  const afterText = imageOnly(source);
+  assert.equal(afterText.postId, "13");
+  assert.equal(afterText.body, null);
+  assert.equal(afterText.quoteBody, "The original");
+  assert.deepEqual(afterText.media, [outerImage]);
+  const photos = createSessionViewTracker();
+  assert.equal(photos.handleCard("photo", beforeText, 0).action, "record");
+  assert.equal(photos.handleCard("photo", afterText, 1).action, "expand");
+  const innerHeader = { children: source.slice(0, 2) };
+  const withMedia = read({ children: [innerHeader, source[3]] });
+  assert.deepEqual(withMedia.media, []);
+  assert.equal(withMedia.quoteHandle, "river");
+  const withCaption = read({ children: [{ children: source.slice(0, 3) }, source[3]] });
+  assert.equal(withCaption.quoteBody, "The original");
+  assert.deepEqual(withCaption.media, []);
+  const video = createSessionViewTracker();
+  assert.equal(video.handleCard("video", withMedia, 0).action, "record");
+  assert.equal(video.handleCard("video", withCaption, 1).action, "expand");
+  const time = { ...source[1], path: "/sky/status/13" };
+  const classic = parseXCardEvent({
+    kind: "update",
+    snapshot: { testId: "tweet", children: [header, { children: [time, nested] }] },
+  });
+  assert.equal(classic.postId, "13");
+  assert.equal(classic.quoteHandle, "river");
+  const quoted = read({ role: "link", children: source });
+  const reposted = read({ tags: ["social"], text: "Lake reposted" });
+  assert.equal(tracker.handleCard("row", read(), 0).action, "record");
+  assert.equal(tracker.handleCard("row", quoted, 1).action, "expand");
+  assert.equal(tracker.handleCard("row", quoted, 2).action, "ignore");
+  assert.equal(tracker.handleCard("row", reposted, 3).action, "expand");
+  tracker.handleLeave("row");
+  assert.equal(tracker.handleCard("next", quoted, 4).action, "expand");
+});
+
 test("fails closed on structuralTruncated and marks isPartial=1 on bodyTruncated", () => {
   const dropped = parseXCardEvent({
     kind: "enter",

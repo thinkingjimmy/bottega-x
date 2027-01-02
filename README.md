@@ -12,7 +12,7 @@ You can also paste the install link into Bottega Desktop under **Apps → Instal
 
 - **Browse X inside Bottega Desktop**: Uses your shared built-in browser profile. Sign-in stays local and uninstalling this App never signs you out.
 - **Opt-in reading history**: Observation stays off until you explicitly allow it. Only visible cards on `/home` are parsed from Bottega's sanitized snapshots (ads, DMs, inputs, and dialogs are excluded).
-- **Recently seen** groups posts by viewing session. Search text or authors and filter by images, videos, quotes, or reposts. Select a card or its preview to read the original without leaving Home.
+- **Recently seen** groups posts by viewing session. Choose **Opened** next to **All** to find posts whose detail pages you visited with the selected account. You can search by text or author and filter visits by day. Other filters show images, videos, quotes, or reposts. Select a card to read the original without leaving Home.
 - **Time filters** sit at the end of the search box. Find posts you saw today or yesterday, or posts published in the last two hours.
 - **History settings** let you preview retention rules before applying them. Clearing history pauses recording until you resume. Deleting a post removes its previews. Upgrades keep your history. Older posts can gain previews when you see them again on Home.
 - **You own your data**: Saved in a dedicated isolated SQLite database visible in Bottega **Space** (`X Reading History`). Uninstalling the App preserves your history and retention rules.

@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 [INPUT]: Local Rewind controls and translated labels from the X App.
-[OUTPUT]: History tabs, search, post filters, local archive import and retention settings.
+[OUTPUT]: History and saved lists, search, detail and content filters, archive import and retention settings.
 [POS]: Sandboxed document inside Bottega's browser panel.
 [PROTOCOL]: Update this header when making changes.
 -->
@@ -57,10 +57,10 @@
       <div class="heading">
         <nav class="collections" data-hint="library">
           <button data-collection="history" data-label="history" aria-pressed="true"></button>
-          <button data-collection="opened" data-label="opened" aria-pressed="false"></button>
           <button data-collection="bookmarks" data-label="bookmarks" aria-pressed="false"></button>
           <button data-collection="likes" data-label="likes" aria-pressed="false"></button>
         </nav>
+        <button id="opened-owner" aria-haspopup="dialog" hidden></button>
         <span class="count" id="count"></span>
         <button class="icon" id="clear-history-btn" data-hint="clear" aria-haspopup="dialog">
           <svg aria-hidden="true"><use href="#trash"></use></svg>
@@ -72,7 +72,7 @@
           <button id="official" data-label="official"></button>
           <button id="add" data-label="add" aria-haspopup="dialog"></button>
         </div>
-        <p id="scope"></p>
+        <p data-label="localScope"></p>
       </section>
       <div class="field">
         <input
@@ -101,6 +101,7 @@
       </div>
       <nav class="chips" data-hint="filters">
         <button class="chip" data-filter="all" data-label="all" aria-pressed="true"></button>
+        <button class="chip" data-filter="opened" data-label="opened" aria-pressed="false"></button>
         <button class="chip" data-filter="images" data-label="images" aria-pressed="false"></button>
         <button class="chip" data-filter="videos" data-label="videos" aria-pressed="false"></button>
         <button class="chip" data-filter="quotes" data-label="quotes" aria-pressed="false"></button>

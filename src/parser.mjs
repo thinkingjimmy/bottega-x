@@ -144,34 +144,47 @@ function extractAuthorName(authorNode, fallbackHandle) {
 
 function extractHandleFromNode(node) {
   if (!node) return null;
-  const raw = collectText(node);
+  // Plain quote headers have no author marker. Mentions in the body are not attribution.
+  const raw = collectText(node, isBody);
   const match = /@([A-Za-z0-9_]{1,64})/.exec(raw);
   return match?.[1] ?? null;
 }
 
+const isAuthor = (node) => node.testId === "User-Name" || hasTag(node, "author");
+const isBody = (node) => node.testId === "tweetText" || hasTag(node, "text");
+
 function findNestedQuoteContainer(root) {
-  let quote = null;
-  const visit = (node, depth) => {
-    if (quote || !node) return;
-    if (depth > 0 && (node.role === "link" || node.testId === "quoteTweet")) {
-      const hasNestedText = Boolean(findFirst(node, (n) => n.testId === "tweetText" || hasTag(n, "text")));
-      const hasNestedAuthor = Boolean(
-        findFirst(node, (n) => n.testId === "User-Name" || hasTag(n, "author")),
-      );
-      if (hasNestedText || hasNestedAuthor) {
-        quote = node;
-        return;
-      }
-    }
-    if (Array.isArray(node.children)) {
-      for (const child of node.children) {
-        visit(child, depth + 1);
-        if (quote) return;
-      }
-    }
+  const marked = findFirst(root, (node) => node !== root && (
+    node.testId === "quoteTweet" || node.role === "article" || node.tag === "article" ||
+    (node.role === "link" && findFirst(node, (n) => isBody(n) || isAuthor(n)))
+  ));
+  if (marked) return marked;
+
+  // For unmarked quotes, follow the second author until the branch no longer
+  // includes the outer post. Its header, text and media can be siblings.
+  const author = findFirst(root, isAuthor);
+  const secondAuthor = findFirst(root, (n) => n !== author && isAuthor(n));
+  if (!secondAuthor) return null;
+  const outerId = parseStatusPath(root.path)?.postId;
+  const isMedia = (node) => node.thumbnail && node.thumbnail.kind !== "avatar";
+  const startsPost = (node) => isAuthor(node) || isBody(node) || isMedia(node) ||
+    (node.tag === "a" && parseStatusPath(node.path));
+  const quoteContent = (node) => {
+    if (isBody(node)) return true;
+    const status = parseStatusPath(node.path);
+    return status && status.postId !== outerId && findFirst(node, (n) => n.tag === "time");
   };
-  visit(root, 0);
-  return quote;
+  let quote = null;
+  let group = root;
+  for (;;) {
+    group = group.children?.find((node) => findFirst(node, (n) => n === secondAuthor));
+    if (!group || group === secondAuthor) return quote;
+    if (findFirst(group, startsPost) !== secondAuthor) continue;
+    // Text may load inside the header while its video stays in a sibling.
+    // Only narrow further if the inner branch carries its own media.
+    if (quote && !findFirst(group, isMedia)) return quote;
+    if (findFirst(group, quoteContent)) quote = group;
+  }
 }
 
 function findPrimaryStatusAndTime(root, quoteNode) {
@@ -246,15 +259,9 @@ function extractQuoteFields(quoteNode) {
       quoteStatus = parseStatusPath(node.path);
     }
   });
-  const quoteAuthorNode = findFirst(
-    quoteNode,
-    (n) => n.testId === "User-Name" || hasTag(n, "author"),
-  );
-  const quoteTextNode = findFirst(
-    quoteNode,
-    (n) => n.testId === "tweetText" || hasTag(n, "text"),
-  );
-  const quoteHandle = quoteStatus?.handle ?? extractHandleFromNode(quoteAuthorNode);
+  const quoteAuthorNode = findFirst(quoteNode, isAuthor);
+  const quoteTextNode = findFirst(quoteNode, isBody);
+  const quoteHandle = quoteStatus?.handle ?? extractHandleFromNode(quoteAuthorNode ?? quoteNode);
   const quoteBodyRaw = quoteTextNode ? collectText(quoteTextNode) : "";
   const quoteBody = quoteBodyRaw.trim()
     ? truncateCodePoints(quoteBodyRaw, MAX_QUOTE_CODE_POINTS)
@@ -320,16 +327,8 @@ export function parseXCardEvent(event) {
     (n) => n.testId === "socialContext" || hasTag(n, "social"),
     skipQuote,
   );
-  const authorNode = findFirst(
-    root,
-    (n) => n.testId === "User-Name" || hasTag(n, "author"),
-    skipQuote,
-  );
-  const textNode = findFirst(
-    root,
-    (n) => n.testId === "tweetText" || hasTag(n, "text"),
-    skipQuote,
-  );
+  const authorNode = findFirst(root, isAuthor, skipQuote);
+  const textNode = findFirst(root, isBody, skipQuote);
 
   const authorName = extractAuthorName(authorNode, primaryStatus.handle);
   const rawBody = textNode ? collectText(textNode) : "";
@@ -397,20 +396,21 @@ export function createSessionViewTracker(options = {}) {
       const existing = activeByItemKey.get(itemKey);
       const samePost = existing?.postId === post.postId;
       const bodyLength = post.body?.length ?? 0;
-      // Images can change slots as a grid loads. Only compare the previews still present.
-      const previews = [post.avatar, ...(post.media ?? []).flatMap(
-        ({ kind, dataUrl, ref }) => [kind, ref ?? dataUrl],
-      )];
+      // Context and previews can arrive after the outer post, or scroll out of view.
+      const details = [
+        post.quoteHandle, post.quoteBody, post.quoteUrl, post.repostContext, post.avatar,
+        ...(post.media ?? []).flatMap(({ kind, dataUrl, ref }) => [kind, ref ?? dataUrl]),
+      ];
       if (samePost && bodyLength <= existing.bodyLength &&
           !(existing.isPartial && !post.isPartial) &&
-          previews.every((value, index) => !value || value === existing.previews[index])) {
+          details.every((value, index) => !value || value === existing.details[index])) {
         return { action: "ignore" };
       }
       activeByItemKey.set(itemKey, {
         postId: post.postId,
         bodyLength: Math.max(bodyLength, samePost ? existing.bodyLength : 0),
         isPartial: samePost ? existing.isPartial && post.isPartial : post.isPartial,
-        previews,
+        details,
       });
       if (samePost) return { action: "expand", post };
 
@@ -421,7 +421,7 @@ export function createSessionViewTracker(options = {}) {
         previous.dayKey === dayKey &&
         nowMs - previous.atMs < mergeWindowMs
       ) {
-        return { action: previews.some(Boolean) ? "expand" : "ignore", post };
+        return { action: details.some(Boolean) ? "expand" : "ignore", post };
       }
 
       lastViewByPostId.set(post.postId, { atMs: nowMs, dayKey });

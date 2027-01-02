@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Saved post rows in view order, dataset time zone, and App actions.
- * [OUTPUT]: Rewind's timeline, local avatars and media grids, accessible post controls, and empty states.
+ * [OUTPUT]: History filter transitions, timeline, local media, accessible post controls and empty states.
  * [POS]: Drawer adapted from yetone/rewind-for-x content.js (MIT, see LICENSE).
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -8,6 +8,20 @@ import { isPreview, isPreviewRef } from "./parser.mjs";
 import { calendarDayUtcRange } from "./schema.mjs";
 
 const SESSION_GAP = 10 * 60 * 1000;
+const timeFilters = new Set(["today", "yesterday", "last2h"]);
+
+// Opened shares the history filter row but reads account-specific visits.
+export function nextFilter(collection, current, choice) {
+  if (choice === "opened") {
+    return { collection: "opened", filter: timeFilters.has(current) ? current : "all" };
+  }
+  // The first chip clears the date before it becomes All again.
+  const clearTime = choice === "all" && timeFilters.has(current);
+  if (collection === "opened" && !timeFilters.has(choice) && !clearTime) {
+    return { collection: "history", filter: choice };
+  }
+  return { collection, filter: choice };
+}
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -89,6 +103,27 @@ function thumbnail(src, fallback, ref, readThumbnail) {
   return img;
 }
 
+function showPhoto(source, t) {
+  const close = h("button", { class: "icon", "aria-label": t("close") }, icon("close"));
+  const photo = h("img", { src: source.src, alt: t("image") });
+  const view = h("dialog", { class: "photo-view", "aria-label": t("image") }, close, photo);
+  // The inline version can finish loading before the encrypted preview is available.
+  const update = () => {
+    photo.src = source.src;
+  };
+  source.addEventListener("load", update);
+  view.addEventListener("click", (event) => {
+    if (event.target === photo) view.classList.toggle("actual");
+    else view.close();
+  });
+  view.addEventListener("close", () => {
+    source.removeEventListener("load", update);
+    view.remove();
+  });
+  document.body.append(view);
+  view.showModal();
+}
+
 function mediaGrid(raw, t, readThumbnail) {
   if (!raw) return null;
   let items;
@@ -114,13 +149,14 @@ function mediaGrid(raw, t, readThumbnail) {
       [...kinds].map((kind) => t(kind)).join(" · "),
     );
   }
+  const singlePhoto = cells.length === 1 && cells[0].kind === "image";
   return h(
     "span",
-    { class: "media n" + cells.length },
+    { class: singlePhoto ? "media n1 single-photo" : "media n" + cells.length },
     ...cells.map(({ kind, dataUrl, ref }) =>
       h(
         "span",
-        { class: "cell", role: "img", "aria-label": t(kind) },
+        { class: kind === "image" ? "cell photo" : "cell", role: "img", "aria-label": t(kind) },
         thumbnail(dataUrl, kind === "video" ? "" : icon("image"), ref, readThumbnail),
         kind === "video" ? h("span", { class: "play" }, icon("play")) : null,
       ),
@@ -167,7 +203,11 @@ function card(post, labels, t, actions) {
           ? h(
               "span",
               { class: "quote" },
-              post.quote_handle ? h("b", { text: "@" + post.quote_handle }) : null,
+              h("b", {
+                text: post.quote_handle
+                  ? t("quotedAuthor", { handle: post.quote_handle })
+                  : t("quotedPost"),
+              }),
               post.quote_body ? h("span", { dir: "auto", text: post.quote_body }) : null,
             )
           : null,
@@ -192,9 +232,22 @@ function card(post, labels, t, actions) {
       .join(" · "),
   );
   button.addEventListener("click", (event) => {
+    if (event.target.matches(".photo img")) return showPhoto(event.target, t);
     if (!event.target.closest(".avatar,.media,.media-label")) actions.open(post, button);
   });
   const controls = h("div", { class: "quick" });
+  const photos = row.querySelectorAll(".photo img");
+  for (const [index, photo] of photos.entries()) {
+    const single = photos.length === 1;
+    const label = single ? t("image") : t("image") + " " + (index + 1) + "/" + photos.length;
+    const open = h(
+      "button",
+      { class: "icon", title: label, "aria-label": label },
+      single ? icon("image") : document.createTextNode(String(index + 1)),
+    );
+    open.addEventListener("click", () => showPhoto(photo, t));
+    controls.append(open);
+  }
   for (const [action, glyph] of [
     ["copy", "copy"],
     ["remove", "trash"],

@@ -64,9 +64,12 @@ const messages = {
   recent: ["Posted ≤2h", "近 2 小时发布"],
   recentHint: ["Posted in the last 2 hours", "仅显示最近两小时发布的帖子"],
   quotes: ["Quotes", "引用"],
+  quotedPost: ["Quoted post", "引用原帖"],
+  quotedAuthor: ["Quoted post · @{handle}", "引用 @{handle}"],
   reposts: ["Reposts", "转帖"],
   noMatch: ["No matching posts", "没有匹配的帖子"],
   showAll: ["Show all posts", "查看全部帖子"],
+  clearTime: ["Clear time filter ({time})", "取消时间筛选（{time}）"],
   empty: ["No posts yet", "还没有阅读记录"],
   browse: [
     "Enable recording in the toolbar to save posts you see on X Home.",
