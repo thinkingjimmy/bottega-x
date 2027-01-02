@@ -1,7 +1,7 @@
 /*
  * [INPUT]: App theme and the width of Bottega's browser panel.
  * [OUTPUT]: Rewind drawer styles adapted from yetone/rewind-for-x (MIT, see LICENSE).
- * [POS]: The fixed history tab owns the collection selector and the list.
+ * [POS]: The history panel owns the collection selector, filters and post list.
  * [PROTOCOL]: Update this header when making changes.
  */
 :root {
@@ -115,8 +115,13 @@ header {
 }
 #personal, .opens, .count { font-size: 13px; color: var(--muted); }
 #personal p { margin: 4px 0 12px; line-height: 18px; }
-#personal button { color: var(--accent); font-weight: 600; }
-#owner { margin-right: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#personal button, #opened-owner { color: var(--accent); font-weight: 600; }
+#owner, #opened-owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#owner { margin-right: auto; max-width: 45%; }
+#opened-owner {
+  max-width: clamp(60px, 100% - 310px, 140px);
+  font-size: 13px;
+}
 #library-form input { min-width: 0; max-width: 100%; }
 #library-form label { display: grid; gap: 4px; margin-bottom: 14px; }
 #library-form input:not([type=file]) {
@@ -440,6 +445,23 @@ header {
 .media:not(.n1) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.media.single-photo {
+  aspect-ratio: auto;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 48px;
+}
+.single-photo .cell img {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(56vh, 480px);
+  object-fit: contain;
+}
+.photo img {
+  cursor: zoom-in;
+}
 .media:is(.n3, .n4) {
   grid-template-rows: repeat(2, minmax(0, 1fr));
 }
@@ -578,6 +600,38 @@ dialog {
 dialog::backdrop {
   background: rgb(0 0 0 / 28%);
 }
+.photo-view {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgb(0 0 0 / 90%);
+  overscroll-behavior: contain;
+}
+.photo-view[open] {
+  display: flex;
+}
+.photo-view .icon {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.photo-view img {
+  flex: none;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: zoom-in;
+}
+.photo-view.actual img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
 dialog .row {
   margin: -6px -6px 12px 0;
 }
@@ -632,18 +686,26 @@ dialog .primary {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-@media (max-width: 425px) {
+@media (max-width: 435px) {
   .chip {
     padding: 0 10px;
   }
 }
-@media (max-width: 379px) {
+@media (max-width: 387px) {
   .chips {
     gap: 6px;
   }
   .chip {
     padding: 0 8px;
   }
+}
+@media (max-width: 353px) {
+  .chips { gap: 4px; }
+  .chip { padding: 0 6px; font-size: 13px; }
+}
+@media (max-width: 510px) {
+  .chips:lang(en) { gap: 5px; }
+  .chip:lang(en) { padding: 0 clamp(5px, 8vw - 26px, 14px); font-size: 13px; }
 }
 @media (hover: none) {
   .quick {

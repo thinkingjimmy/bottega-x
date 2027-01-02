@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Bottega sandbox SDK (`window.bottega.db`, `window.bottega.browser`), card parser, history and library SQL.
- * [OUTPUT]: Searchable history, account lists, archive import, retention and cleanup.
+ * [OUTPUT]: Searchable history with a detail-visit filter, account lists, archive import, retention and cleanup.
  * [POS]: Entry script for the self-contained X App package running inside Bottega's strict-sandbox iframe.
  * [PROTOCOL]: Update this header when making changes.
  */
@@ -31,13 +31,14 @@ import {
   removeSteps,
   saveSteps,
 } from "./library.mjs";
-import { timeline, timelineLabels, emptyState } from "./rewind.mjs";
+import { timeline, timelineLabels, emptyState, nextFilter } from "./rewind.mjs";
 import { translator } from "./strings.mjs";
 
 const bottega = window.bottega;
 const byId = (id) => document.getElementById(id);
 const search = byId("search-input");
 const filters = document.querySelectorAll("[data-filter]");
+const openedFilter = document.querySelector('[data-filter="opened"]');
 const list = byId("list-container");
 const options = byId("options");
 const settings = byId("settings-panel");
@@ -50,6 +51,7 @@ let locale = "en";
 let t = translator(locale);
 let activeFilter = "all";
 let collection = "history";
+let historyCollection = "history";
 let account = null;
 let detectedAccount = null;
 const viewState = new Map();
@@ -89,6 +91,7 @@ function localize(value) {
     if (element.tagName === "BUTTON") element.title = hint;
     element.setAttribute("aria-label", hint);
   }
+  openedFilter.title = t("openScope");
   updateFilterLabels();
 }
 
@@ -168,18 +171,21 @@ const actions = {
 };
 
 function updateLibrary() {
-  const personal = collection !== "history";
-  byId("personal").hidden = !personal;
+  const opened = collection === "opened";
+  const tabName = opened ? "history" : collection;
+  openedFilter.hidden = tabName !== "history";
+  byId("personal").hidden = tabName === "history";
+  byId("opened-owner").hidden = !opened;
+  const owner = byId(opened ? "opened-owner" : "owner");
+  owner.textContent = account ? "@" + account : t("account");
+  owner.title = owner.textContent;
   const clear = byId("clear-history-btn");
-  clear.title = t(personal ? "clearList" : "clear");
+  clear.title = t(collection === "history" ? "clear" : "clearList");
   clear.setAttribute("aria-label", clear.title);
-  byId("owner").textContent = account ? "@" + account : t("account");
-  byId("scope").textContent = t(collection === "opened" ? "openScope" : "localScope");
-  byId("official").hidden = collection === "opened" || !account || detectedAccount !== account;
-  byId("add").hidden = collection === "opened";
+  byId("official").hidden = !account || detectedAccount !== account;
   list.setAttribute("aria-label", t(collection));
   for (const tab of document.querySelectorAll("[data-collection]")) {
-    tab.setAttribute("aria-pressed", String(tab.dataset.collection === collection));
+    tab.setAttribute("aria-pressed", String(tab.dataset.collection === tabName));
   }
 }
 
@@ -187,14 +193,18 @@ function viewKey() {
   return collection === "history" ? collection : collection + ":" + account;
 }
 
-function selectCollection(next, owner = account) {
+function selectCollection(next, owner = account, criteria) {
   if (next === collection && owner === account) return updateLibrary();
+  document.querySelector(".photo-view[open]")?.close();
   if (library.open && importing) library.close();
-  viewState.set(viewKey(), { filter: activeFilter, search: search.value, savedScroll, pageSize });
+  const current = { filter: activeFilter, search: search.value, savedScroll, pageSize };
+  viewState.set(viewKey(), current);
+  const firstOwner = collection === "opened" && next === collection && !account && owner;
   account = owner;
   collection = next;
+  if (next === "opened" || next === "history") historyCollection = next;
   revision++;
-  const previous = viewState.get(viewKey());
+  const previous = criteria ?? viewState.get(viewKey()) ?? (firstOwner ? current : undefined);
   search.value = previous?.search || "";
   selectFilter(previous?.filter || "all");
   pageSize = previous?.pageSize || PAGE;
@@ -209,7 +219,10 @@ function selectCollection(next, owner = account) {
 }
 
 for (const tab of document.querySelectorAll("[data-collection]")) {
-  tab.addEventListener("click", () => selectCollection(tab.dataset.collection));
+  tab.addEventListener("click", () => {
+    const name = tab.dataset.collection;
+    selectCollection(name === "history" ? historyCollection : name);
+  });
 }
 
 byId("official").addEventListener("click", () => {
@@ -239,6 +252,7 @@ function chooseLibrary() {
   library.showModal();
 }
 byId("owner").addEventListener("click", chooseLibrary);
+byId("opened-owner").addEventListener("click", chooseLibrary);
 byId("add").addEventListener("click", chooseLibrary);
 libraryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -326,7 +340,8 @@ function render() {
   ) {
     const empty = document.createElement("div");
     empty.className = "note";
-    empty.textContent = t(account ? "personalEmpty" : "noOwner");
+    const message = collection === "opened" ? "openScope" : "personalEmpty";
+    empty.textContent = t(account ? message : "noOwner");
     list.replaceChildren(empty);
     return;
   }
@@ -339,7 +354,8 @@ function render() {
         t,
         reset: () => {
           search.value = "";
-          filterBy("all");
+          if (collection === "opened") selectCollection("history", account, { filter: "all" });
+          else filterBy("all");
           search.focus();
         },
         resume: async () => {
@@ -450,15 +466,19 @@ function enqueueDbWrite(task) {
   void queueWrite(task).catch(() => notify("saveFailed"));
 }
 
+function setDetectedAccount(owner) {
+  detectedAccount = owner;
+  if (collection === "history") {
+    document.querySelector(".photo-view[open]")?.close();
+    account = owner;
+  } else selectCollection(collection, owner);
+}
+
 function handleObserveEvent(event) {
   if (!event) return;
   if (event.kind === "account") {
     const owner = normalizeAccount(event.account);
-    if (owner !== detectedAccount) {
-      detectedAccount = owner;
-      if (collection === "history") account = owner;
-      else selectCollection(collection, owner);
-    }
+    if (owner !== detectedAccount) setDetectedAccount(owner);
     return;
   }
   if (stateCache.paused) return;
@@ -564,9 +584,11 @@ function selectFilter(value) {
 function updateFilterLabels() {
   const time = options.querySelector('[aria-pressed="true"]');
   const all = document.querySelector('[data-filter="all"]');
+  const opened = collection === "opened";
+  openedFilter.setAttribute("aria-pressed", String(opened));
   all.textContent = time ? time.textContent + " ×" : t("all");
-  all.setAttribute("aria-pressed", String(activeFilter === "all" || Boolean(time)));
-  if (time) all.setAttribute("aria-label", t("showAll"));
+  all.setAttribute("aria-pressed", String((!opened && activeFilter === "all") || Boolean(time)));
+  if (time) all.setAttribute("aria-label", t("clearTime", { time: time.textContent }));
   else all.removeAttribute("aria-label");
 }
 
@@ -586,7 +608,12 @@ for (const chip of filters) {
       options.hidePopover();
       byId("options-toggle").focus();
     }
-    filterBy(chip.dataset.filter);
+    const next = nextFilter(collection, activeFilter, chip.dataset.filter);
+    if (next.collection !== collection) {
+      selectCollection(next.collection, account, { filter: next.filter, search: search.value });
+    } else {
+      filterBy(next.filter);
+    }
   });
 }
 
@@ -772,9 +799,7 @@ async function boot() {
       const previous = browserState;
       browserState = next;
       if (previous?.capabilities.observe === "granted" && next.capabilities.observe !== "granted") {
-        detectedAccount = null;
-        if (collection === "history") account = null;
-        else selectCollection(collection, null);
+        setDetectedAccount(null);
         tracker.reset();
       }
       if (next.panelOpen && !previous?.panelOpen) {

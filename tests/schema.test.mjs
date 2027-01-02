@@ -271,6 +271,24 @@ test("filters the complete dataset by media and keeps previews tied to the saved
   assert.equal(get("images").post_id, "2");
   assert.equal(get("images", "", 1).post_id, "3");
   assert.equal(get("videos", "unknown"), undefined);
+  const quote = {
+    ...post, postId: "3", quoteHandle: "river", quoteBody: "The original",
+    quoteUrl: "https://x.com/river/status/12", repostContext: "Lake reposted",
+  };
+  runSteps(db, buildExpandBodyTransactionSteps({ ...guard, post: quote }));
+  runSteps(db, buildExpandBodyTransactionSteps({
+    ...guard, post: { ...late, quoteBody: "The…" },
+  }));
+  const quoted = get("quotes", "@river");
+  assert.equal(quoted?.quote_body, "The original");
+  assert.equal(quoted.quote_url, quote.quoteUrl);
+  assert.equal(quoted.view_count, 1);
+  assert.equal(get("reposts").repost_context, "Lake reposted");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM x_views WHERE post_id='3'").get().n, 1);
+  runSteps(db, buildWriteViewTransactionSteps({
+    ...guard, eventId: "later", post: { ...quote, quoteBody: "The…" }, seenAt,
+  }));
+  assert.equal(get("quotes").quote_body, "The original");
   const count = buildRecallQuery({ filter: "images", search: "@sky", countOnly: true, limit: 1 });
   assert.equal(db.prepare(count.sql).get(...count.params).total, 2);
   // A scroll can leave only the second image in view while its sharp preview loads.
